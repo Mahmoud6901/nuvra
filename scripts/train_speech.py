@@ -37,7 +37,6 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from arabic_relay.incremental import normalize  # noqa: E402
 
-LEARNING = ROOT / '.local' / 'asr-learning'
 SPLITS = ('train', 'dev', 'test')
 RATE = 16000
 MAX_SECONDS = 30.0
@@ -773,12 +772,25 @@ def hyperparameters(args):
                                                 'targets', 'eval_steps', 'patience', 'group_tolerance', 'seed', 'limit_train')}
 
 
+def default_learning_root():
+    local = ROOT / '.local'
+    setting = local / 'asr-learning-root.txt'
+    try:
+        root = Path(setting.read_text(encoding='utf-8-sig').strip())
+    except FileNotFoundError:
+        return local / 'asr-learning'
+    if not root.is_absolute():
+        raise ValueError(f'{setting} must contain an absolute folder path')
+    return root
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--manifest', type=Path, nargs='+', default=[LEARNING / 'corpus' / 'manifest.json'],
+    learning = default_learning_root()
+    parser.add_argument('--manifest', type=Path, nargs='+', default=[learning / 'corpus' / 'manifest.json'],
                         help='one or more labeled manifests; all are learned from together')
-    parser.add_argument('--base', type=Path, default=LEARNING / 'base', help='Hugging Face Whisper checkpoint folder')
-    parser.add_argument('--root', type=Path, default=LEARNING, help='where models, reports and cached features go')
+    parser.add_argument('--base', type=Path, default=learning / 'base', help='Hugging Face Whisper checkpoint folder')
+    parser.add_argument('--root', type=Path, default=learning, help='where models, reports and cached features go')
     parser.add_argument('--name', help='suffix of the exported model folder (default: the time)')
     parser.add_argument('--device', choices=('auto', 'cuda', 'cpu'), default='auto')
     parser.add_argument('--epochs', type=int, default=4)

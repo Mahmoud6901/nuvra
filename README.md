@@ -186,6 +186,8 @@ py -3.12 -m venv .local/asr-training-env
 ./.local/asr-training-env/Scripts/python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('mohammedaly22/whisper-large-v3-turbo-egyptian-code-switching', revision='2d9f6140a9a4e340541a3183e1700bafb336fd75', local_dir='.local/asr-learning/base')"
 ```
 
+The training scripts use `.local/asr-learning` by default. To keep the models and training data elsewhere, put the absolute path of your training folder on one line in `.local/asr-learning-root.txt`. Use that folder for the base checkpoint, recordings and model paths shown below. If you already registered an idle task, register it again with the new paths.
+
 Describe the recordings in `.local/asr-learning/corpus/manifest.json`. Paths are relative to the manifest, and each recording may be up to 30 seconds long:
 
 ```json

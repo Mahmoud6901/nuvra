@@ -776,7 +776,7 @@ def show(args):
 def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('command', choices=('register', 'unregister', 'status', 'run', 'watch'))
-    parser.add_argument('--root', type=Path, default=train_speech.LEARNING)
+    parser.add_argument('--root', type=Path, default=train_speech.default_learning_root())
     parser.add_argument('--inbox', type=Path, help='folder of recordings and transcripts (default: <root>/inbox)')
     parser.add_argument('--manifest', type=Path, help='public corpus (default: <root>/corpus/manifest.json)')
     parser.add_argument('--base', type=Path, help='base checkpoint (default: <root>/base)')

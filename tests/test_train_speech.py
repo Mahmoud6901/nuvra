@@ -12,6 +12,20 @@ from unittest.mock import patch
 from scripts import train_speech as learning
 
 
+class TrainingLocation(unittest.TestCase):
+    def test_external_root_redirects_models_manifest_and_base(self):
+        with TemporaryDirectory() as temp, patch.object(learning, 'ROOT', Path(temp).resolve()):
+            local = learning.ROOT / '.local'
+            self.assertEqual(learning.default_learning_root(), local / 'asr-learning')
+            local.mkdir()
+            external = learning.ROOT / 'external models'
+            (local / 'asr-learning-root.txt').write_text(str(external) + '\n', encoding='utf-8-sig')
+            args = learning.parse([])
+            self.assertEqual(args.root, external)
+            self.assertEqual(args.base, external / 'base')
+            self.assertEqual(args.manifest, [external / 'corpus' / 'manifest.json'])
+
+
 class Corpus(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
