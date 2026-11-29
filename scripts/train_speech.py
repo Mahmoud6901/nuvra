@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'src'))
 
 from arabic_relay.incremental import normalize  # noqa: E402
+from arabic_relay import paths  # noqa: E402
 
 SPLITS = ('train', 'dev', 'test')
 RATE = 16000
@@ -774,14 +775,7 @@ def hyperparameters(args):
 
 def default_learning_root():
     local = ROOT / '.local'
-    setting = local / 'asr-learning-root.txt'
-    try:
-        root = Path(setting.read_text(encoding='utf-8-sig').strip())
-    except FileNotFoundError:
-        return local / 'asr-learning'
-    if not root.is_absolute():
-        raise ValueError(f'{setting} must contain an absolute folder path')
-    return root
+    return paths.configured_folder(local / 'asr-learning-root.txt', local / 'asr-learning')
 
 
 def parse(argv):

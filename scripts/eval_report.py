@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
-from arabic_relay import aliases  # noqa: E402
+from arabic_relay import aliases, paths  # noqa: E402
 from speech_benchmark import percentile, score  # noqa: E402
 
 
@@ -84,7 +84,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--run', required=True, help='one run file, or several separated by commas')
     parser.add_argument('--rules', default='')
-    parser.add_argument('--manifest', default=str(ROOT / '.local' / 'corpus' / 'manifest.json'))
+    parser.add_argument('--manifest', default=str(paths.evaluation_corpus(ROOT) / 'manifest.json'))
     parser.add_argument('--out', required=True)
     args = parser.parse_args()
     runs = [json.loads(Path(path).read_text(encoding='utf-8')) for path in args.run.split(',')]

@@ -47,6 +47,16 @@ class Models(unittest.TestCase):
         models.gpu_info.cache_clear()
         self.addCleanup(models.gpu_info.cache_clear)
 
+    def test_external_model_store_is_discovered_and_owned_without_the_old_folder(self):
+        external = Path(self.temp) / 'external-weights'
+        model = make_model(external / 'large-v3')
+        (self.data / 'models-root.txt').write_text(str(external), encoding='utf-8-sig')
+        self.assertEqual(models.models_dir(), external)
+        self.assertEqual(locate.whisper_model(None), model)
+        self.assertTrue(models.app_owned(model))
+        self.assertFalse(models.app_owned(self.data / 'models' / 'large-v3'))
+        self.assertFalse((self.data / 'models').exists())
+
     def test_gpu_info_parses_nvidia_smi(self):
         done = Mock(returncode=0, stdout='NVIDIA GeForce RTX 4080 Laptop GPU, 12282, 616.92\n')
         with patch.object(models.subprocess, 'run', return_value=done) as run:

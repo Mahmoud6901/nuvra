@@ -10,12 +10,16 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import wave
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'src'))
+from arabic_relay import paths  # noqa: E402
+
 RATE = 16000
 AR, EN = 'Microsoft Hoda', 'Microsoft Zira'
 
@@ -122,7 +126,7 @@ def silence(seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--out', default=str(ROOT / '.local' / 'corpus'))
+    parser.add_argument('--out', default=str(paths.evaluation_corpus(ROOT)))
     args = parser.parse_args()
     out = Path(args.out)
     rng = np.random.default_rng(2026)

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'src'))
 os.environ.setdefault('ARABIC_RELAY_DATA_DIR', tempfile.mkdtemp(prefix='relay-bench-'))
 
-from arabic_relay import engine_host, incremental, models, speech  # noqa: E402
+from arabic_relay import engine_host, incremental, models, paths, speech  # noqa: E402
 
 
 # --- Scoring ---------------------------------------------------------------------------------------------------
@@ -186,7 +186,7 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--corpus', default=str(ROOT / '.local' / 'corpus'))
+    parser.add_argument('--corpus', default=str(paths.evaluation_corpus(ROOT)))
     parser.add_argument('--split', default='dev')
     parser.add_argument('--configs', default='oneshot,warm,incremental')
     parser.add_argument('--modes', default='craft,inline')

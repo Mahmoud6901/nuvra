@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 os.environ.setdefault('ARABIC_RELAY_DATA_DIR', tempfile.mkdtemp(prefix='relay-life-'))
 
-from arabic_relay import engine_host, models, speech  # noqa: E402
+from arabic_relay import engine_host, models, paths, speech  # noqa: E402
 from speech_benchmark import percentile  # noqa: E402
 
 
@@ -44,7 +44,7 @@ def cold_start(host, folder, device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--corpus', default=str(ROOT / '.local' / 'corpus'))
+    parser.add_argument('--corpus', default=str(paths.evaluation_corpus(ROOT)))
     parser.add_argument('--clip', default='heldout/h01')
     parser.add_argument('--long', default='heldout/long-pauses-1')
     parser.add_argument('--device', choices=('cuda', 'cpu'), default='cuda')

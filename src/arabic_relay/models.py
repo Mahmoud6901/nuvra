@@ -14,6 +14,7 @@ import urllib.request
 import zipfile
 
 from . import locate, paths
+from .paths import models_dir
 
 MODELS = {
     'large-v3': {'repo': 'Systran/faster-whisper-large-v3',
@@ -33,10 +34,6 @@ GPU_WHEEL = {
     'extracted_bytes': 771_191_808,
 }
 MARGIN = 200_000_000
-
-
-def models_dir():
-    return paths.DATA / 'models'
 
 
 def runtime_dir():
@@ -96,8 +93,17 @@ def delete_model(folder):
         raise ValueError('ملفات النموذج مستخدمة دلوقتي. جرّب تاني بعد شوية.') from None
 
 
-def free_bytes():
-    return shutil.disk_usage(paths.DATA).free
+def storage_volume(folder):
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return folder
+
+
+def free_bytes(folder=None):
+    try:
+        return shutil.disk_usage(storage_volume(folder or models_dir())).free
+    except OSError:
+        return 0
 
 
 def bytes_needed(name, gpu_download):

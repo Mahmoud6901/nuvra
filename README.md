@@ -18,6 +18,8 @@ Nuvra is an open-source dictation app for Windows, with experimental macOS build
 
 Nuvra requires Windows 10 or 11, 64-bit, and Microsoft Edge WebView2. The installer installs WebView2 if needed. Local speech models require a one-time download and several gigabytes of free disk space. An NVIDIA GPU is optional. CPU processing is supported.
 
+To store downloaded Whisper models on another drive, put the absolute path of a dedicated model folder on one line in `%LOCALAPPDATA%\Arabic Relay\models-root.txt`. Move existing downloaded model folders there and select the active model again under **Models**. Nuvra reads and downloads models directly in that folder.
+
 ### macOS (experimental)
 
 macOS 15 or newer is required. Download the Mac preview from the [website](https://mahmoud6901.github.io/nuvra/#macos-download) or the [release assets](https://github.com/Mahmoud6901/nuvra/releases/latest). If a release has no Mac assets, use the artifacts from a successful [macOS builds workflow](https://github.com/Mahmoud6901/nuvra/actions/workflows/macos.yml?query=branch%3Amain+is%3Asuccess) or [build from source](#build-macos-release-assets). Downloading workflow artifacts requires a GitHub sign-in.
@@ -187,6 +189,8 @@ py -3.12 -m venv .local/asr-training-env
 ```
 
 The training scripts use `.local/asr-learning` by default. To keep the models and training data elsewhere, put the absolute path of your training folder on one line in `.local/asr-learning-root.txt`. Use that folder for the base checkpoint, recordings and model paths shown below. If you already registered an idle task, register it again with the new paths.
+
+The benchmark scripts can also read an external evaluation corpus. Put its absolute folder path on one line in `.local/evaluation-corpus-root.txt`.
 
 Describe the recordings in `.local/asr-learning/corpus/manifest.json`. Paths are relative to the manifest, and each recording may be up to 30 seconds long:
 

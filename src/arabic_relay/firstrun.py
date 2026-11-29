@@ -79,8 +79,16 @@ class SetupJob:
             if self.state['state'] in ('downloading', 'checking'):
                 raise ValueError('فيه تحميل شغال بالفعل.')
             # Bytes already here count as free: a resume reuses them, a fresh download deletes them first.
-            here = models.folder_bytes(target) + (models.folder_bytes(models.runtime_dir()) if gpu_download else 0)
-            need, free = models.bytes_needed(name, gpu_download), models.free_bytes() + here
+            model_free = models.free_bytes() + models.folder_bytes(target)
+            need, free = models.bytes_needed(name, False), model_free
+            if gpu_download and free >= need:
+                runtime = models.runtime_dir()
+                runtime_here = models.folder_bytes(runtime)
+                if models.storage_volume(target).stat().st_dev == models.storage_volume(runtime).stat().st_dev:
+                    need, free = models.bytes_needed(name, True), model_free + runtime_here
+                else:
+                    need = models.GPU_WHEEL['bytes'] + models.GPU_WHEEL['extracted_bytes'] + models.MARGIN
+                    free = models.free_bytes(runtime) + runtime_here
             if free < need:
                 raise ValueError(f'فضّي مساحة الأول: التحميل محتاج {need / 1e9:.1f} GB والمتاح {free / 1e9:.1f} GB.')
             if fresh and target.is_dir():

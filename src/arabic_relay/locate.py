@@ -50,7 +50,7 @@ def hf_cache():
 
 
 def whisper_model(saved):
-    found = [paths.DATA / 'models' / name for name in APP_MODELS] + [hf_cache() / repo for repo in HF_REPOS]
+    found = [paths.models_dir() / name for name in APP_MODELS] + [hf_cache() / repo for repo in HF_REPOS]
     for folder in ([saved] if saved else []) + found:
         try:
             return validate_model_folder(folder)

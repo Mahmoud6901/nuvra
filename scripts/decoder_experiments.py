@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
-from arabic_relay import speech_worker  # noqa: E402
+from arabic_relay import paths, speech_worker  # noqa: E402
 from speech_benchmark import percentile, score  # noqa: E402
 
 # faster-whisper 1.2.1: with multilingual=True the language is re-detected for every 30-second segment and any
@@ -38,7 +38,7 @@ CANDIDATES = {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--corpus', default=str(ROOT / '.local' / 'corpus'))
+    parser.add_argument('--corpus', default=str(paths.evaluation_corpus(ROOT)))
     parser.add_argument('--split', default='dev')
     parser.add_argument('--device', choices=('cuda', 'cpu'), default='cuda')
     parser.add_argument('--model', default=str(Path(os.environ['LOCALAPPDATA']) / 'Arabic Relay' / 'models' / 'large-v3'))
