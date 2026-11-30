@@ -1,13 +1,13 @@
 """Gemini 3.5 Transcribe Live: one recording streamed over Google's documented Live API WebSocket.
 
-Used only while the user has chosen Gemini for dictation and saved their own API key. A recording is one push-to-talk
-activity: activityStart, the microphone audio, activityEnd. While the user speaks the server sends interim previews, each
+Used only while the user has chosen Gemini for dictation and saved their own API key. Each stretch of speech between
+pauses is one activity in its own session. While the user speaks the server sends interim previews, each
 replacing the one before; they are shown and never used as text. The transcript is only what arrives as final
 inputTranscription. The model need not say that the turn is complete, so a final after activityEnd followed by a short
-quiet moment ends the recording.
+quiet moment finalizes the activity.
 
 Recordings stop at five minutes, half of the ten minutes a live session may last. If the connection drops anyway, a new
-one gets this recording from its start, because finals carry no position that a second session could continue from.
+one gets the current activity from its start. Completed activities keep their final text.
 Nothing is ever logged but a reason: no audio, text or key.
 """
 import base64
@@ -192,6 +192,7 @@ class Job:
         self.keywords = list(keywords)
         self.key = key
         self.pcm = bytearray()
+        self.section_ends = []            # byte offsets after the last frame before each pause
         self.next_seq = 0
         self.closed = False
         self.paused = False
@@ -224,6 +225,15 @@ class Job:
             self.touched = time.monotonic()
             self.condition.notify_all()
             return {'seq': seq, 'samples': len(self.pcm) // 2, 'provisional': self.provisional, 'partial': True}
+
+    def end_section(self, next_seq):
+        with self.condition:
+            if type(next_seq) is not int or next_seq != self.next_seq:
+                raise ValueError('صوت التسجيل مش سليم.')
+            end = len(self.pcm)
+            if end > (self.section_ends[-1] if self.section_ends else 0):
+                self.section_ends.append(end)
+                self.condition.notify_all()
 
     def finish(self, total_samples, last_seq, timeout=90, cancel_event=None):
         """Ends the recording and waits for Gemini's final text. Never returns a preview."""
@@ -269,11 +279,41 @@ class Job:
             self.condition.notify_all()
 
     def run(self):
+        section, prefix = 0, ''
+        while not self.over():
+            text = self.transcribe_section(section, prefix)
+            with self.condition:
+                if text is None or self.over():
+                    return
+                prefix = ' '.join(filter(None, (prefix, text)))
+                self.provisional = prefix
+                self.condition.notify_all()
+                if section < len(self.section_ends):
+                    end = self.section_ends[section]
+                    while len(self.pcm) == end and not self.closed and not self.over():
+                        self.wait_for_input()
+                    if self.over():
+                        return
+                    if len(self.pcm) > end:
+                        section += 1
+                        continue
+                self.text = prefix
+                self.condition.notify_all()
+                return
+
+    def wait_for_input(self):
+        """Wait under the condition until new input, finish, or the paused popup's lease expires."""
+        remaining = IDLE_EXPIRY - (time.monotonic() - self.touched)
+        if remaining <= 0:
+            self.fail(CANCELLED)
+        else:
+            self.condition.wait(remaining)
+
+    def transcribe_section(self, section, prefix):
         failures = 0
         while not self.over():
             try:
-                self.session()
-                return
+                return self.session(section, prefix)
             except Exception as error:
                 failure = translate_failure(error)
             if self.over():
@@ -286,14 +326,8 @@ class Job:
             # A live socket can expire during a long pause. Reopen when more speech arrives
             # or the user finishes the clip, without spending retries on an idle connection.
             with self.condition:
-                if self.paused and not self.closed:
-                    while self.paused and not self.closed and not self.over():
-                        remaining = IDLE_EXPIRY - (time.monotonic() - self.touched)
-                        if remaining <= 0:
-                            self.fail(CANCELLED)
-                            return
-                        self.condition.wait(remaining)
-                    continue
+                while self.paused and section >= len(self.section_ends) and not self.closed and not self.over():
+                    self.wait_for_input()
             failures += 1
             if failures > RECONNECTS:
                 self.fail(NO_CONNECTION)
@@ -317,7 +351,7 @@ class Job:
             raise translate_error(details)
         return message
 
-    def session(self):
+    def session(self, section, prefix):
         """One connection, from setup to the final text. Returns early when the recording is cancelled."""
         self.connections += 1
         with self.condition:
@@ -337,19 +371,22 @@ class Job:
                 if time.monotonic() >= deadline:
                     raise Interrupted('setup timeout')
             socket.send(json.dumps({'realtimeInput': {'activityStart': {}}}))
-            self.talk(socket)
+            return self.talk(socket, section, prefix)
         finally:
             try:
                 socket.close()
             except Exception:
                 pass                      # it is gone either way
 
-    def talk(self, socket):
+    def talk(self, socket, section, prefix):
         from websockets.exceptions import ConnectionClosedOK
-        transcript, sent = Transcript(), 0
+        transcript = Transcript()
+        sent = self.section_ends[section - 1] if section else 0
         while not self.over():
             with self.condition:
-                available, closed = len(self.pcm), self.closed
+                sealed = section < len(self.section_ends)
+                available = self.section_ends[section] if sealed else len(self.pcm)
+                closed = sealed or self.closed
                 size = min(MESSAGE, available - sent)
                 payload = bytes(self.pcm[sent:sent + size]) if size == MESSAGE or (closed and size > 0) else b''
                 abandoned = not closed and time.monotonic() - self.touched > IDLE_EXPIRY
@@ -377,17 +414,13 @@ class Job:
             if isinstance(content, dict) and transcript.take(content, now):
                 with self.condition:
                     if not self.over():
-                        self.provisional = transcript.preview()
+                        self.provisional = ' '.join(filter(None, (prefix, transcript.preview())))
                         if self.provisional:
                             self.times.setdefault('firstPartial', now)
                         self.condition.notify_all()
             text = transcript.result(now)
             if text is not None:
-                with self.condition:
-                    if not self.over():
-                        self.text = text
-                    self.condition.notify_all()
-                return
+                return text
 
 
 def translate_error(details):

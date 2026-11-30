@@ -55,6 +55,8 @@ A small recording pill appears while you speak. Finishing processes the text and
 
 With Whisper, Gemini, or Cohere, click **Pause recording** (Ⅱ) in the pill to take a break. Click **Resume recording** (▶) to continue the same dictation. You can also finish or cancel while paused. Only recorded time counts toward the five-minute limit.
 
+With Gemini Live, you can pause in Arabic and resume in English, or the other way around. After a pause, Nuvra starts a fresh transcription session with Egyptian Arabic and English as the expected languages. It combines the sections and pastes once when you finish.
+
 | Action | Windows | macOS |
 | --- | --- | --- |
 | Start or finish recording | **Ctrl + Alt + Space** | **Control + Option + Space** |

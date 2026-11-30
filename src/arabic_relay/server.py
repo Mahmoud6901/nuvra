@@ -194,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(speech.stream_start(body.get('jobId'), body.get('inline', False), body.get('vocabulary', ''),
                                                          body.get('provider', 'whisper')))
             if self.path == '/api/stream/hold':
-                return self.respond(speech.incremental.REGISTRY.keep_paused(body.get('jobId')))
+                return self.respond(speech.incremental.REGISTRY.keep_paused(body.get('jobId'), body.get('nextSeq')))
             if self.path == '/api/stream/finish':
                 return self.respond(speech.stream_finish(body.get('jobId'), body.get('lastSeq'), body.get('totalSamples')))
             if self.path == '/api/stream/cancel':

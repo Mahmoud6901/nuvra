@@ -30,7 +30,11 @@ class MockAudioContext{
 }
 class MockWorkletNode{
  constructor(ctx,name,options){this.ctx=ctx;this.name=name;this.options=options;this.messages=[];const node=this;
-  this.port={onmessage:null,postMessage(message){node.messages.push(message);if(message==='flush')setTimeout(()=>{node.emit(new Int16Array(4000));node.port.onmessage({data:{type:'flushed'}});});}};
+  this.port={onmessage:null,postMessage(message){
+   node.messages.push(message);
+   if(message==='end-section')setTimeout(()=>node.port.onmessage({data:{type:'sectionEnd'}}));
+   if(message==='flush')setTimeout(()=>{if(!node.messages.includes('end-section'))node.emit(new Int16Array(4000));node.port.onmessage({data:{type:'flushed'}});});
+  }};
   workletNodes.push(this);}
  emit(samples){this.port.onmessage({data:{type:'pcm',samples}});}
 }
@@ -78,6 +82,13 @@ async function stop(){await nodes.get('stopRecording').click();await flush(8);}
  processor.process([[Float32Array.of(-.5)]]);control('pause');control('flush');
  assert.deepEqual(Array.from(frames[0].samples),[16383,-16384]);
  assert.equal(frames[1].type,'flushed');
+ frames.length=0;
+ control('resume');processor.process([[Float32Array.of(.5)]]);control('end-section');
+ processor.process([[Float32Array.of(1)]]);control('resume');
+ processor.process([[Float32Array.of(-.5)]]);control('flush');
+ assert.deepEqual(frames.map(f=>f.type),['pcm','sectionEnd','pcm','flushed']);
+ assert.deepEqual(Array.from(frames[0].samples),[16383]);
+ assert.deepEqual(Array.from(frames[2].samples),[-16384]);
  await flush();
  if(quickMode){
   // Shortcut capture: provisional text never reaches the paste path; the final prompt pastes exactly once.
@@ -100,8 +111,11 @@ async function stop(){await nodes.get('stopRecording').click();await flush(8);}
   context.performance={now:()=>now};
   await pause.click();await flush();
   assert.equal(context.document.documentElement.dataset.pill,'paused');
-  assert.ok(worklet.messages.includes('pause'));
-  assert.equal(count('/api/stream/hold'),1);
+  assert.ok(worklet.messages.includes(geminiQuick?'end-section':'pause'));
+  const holds=()=>requests.filter(r=>r.url==='/api/stream/hold').map(r=>JSON.parse(r.options.body));
+  assert.equal(holds().filter(h=>h.nextSeq===undefined).length,1);
+  const boundaries=()=>holds().filter(h=>h.nextSeq!==undefined).map(h=>h.nextSeq);
+  assert.deepEqual(boundaries(),geminiQuick?[1]:[]);
   assert.equal(preview.hidden,true);
   assert.equal(count('/api/stream/finish'),0);
   assert.equal(pastes.length,0);
@@ -124,7 +138,8 @@ async function stop(){await nodes.get('stopRecording').click();await flush(8);}
   assert.equal(pastes.length,1);
   assert.equal(pause.hidden,true);
   const finished=JSON.parse(requests.find(r=>r.url==='/api/stream/finish').options.body);
-  assert.deepEqual([finished.lastSeq,finished.totalSamples],[2,20800]);
+  assert.deepEqual(boundaries(),geminiQuick?[1,2]:[]);
+  assert.deepEqual([finished.lastSeq,finished.totalSamples],geminiQuick?[1,16800]:[2,20800]);
   assert.equal(pastes[0].english,inlineQuick?'I want to redesign the page':'Redesign the home page.');
   assert.ok(!pastes[0].english.includes('عايز'));
   assert.ok(!stages.includes('review'),'Stop, transcription, preparation and paste never expand the window');

@@ -12,6 +12,10 @@ class RelayPcmCapture extends AudioWorkletProcessor {
       if (event.data === 'flush') {
         this.send(true);
         this.port.postMessage({type: 'flushed'});
+      } else if (event.data === 'end-section') {
+        this.paused = true;
+        this.send(true);
+        this.port.postMessage({type: 'sectionEnd'});
       } else if (event.data === 'pause' || event.data === 'resume') {
         this.paused = event.data === 'pause';
       } else if (event.data === 'stop') {

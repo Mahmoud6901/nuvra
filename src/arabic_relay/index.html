@@ -1234,9 +1234,12 @@ const LIVE_QUEUE=150;
 function livePcm(live,data){
  if(live.failed||live.cancelled)return;
  if(data.type==='flushed'){live.flushed?.();return;}
- if(data.type!=='pcm')return;
- if(!live.samples)stageTimes.firstAudio=clock();
- live.samples+=data.samples.length;live.queue.push(data.samples);
+ if(data.type==='sectionEnd'&&live.online){
+  live.queue.push(null); // Keep the boundary behind every pre-pause sample, even during an upload.
+ }else if(data.type==='pcm'){
+  if(!live.samples)stageTimes.firstAudio=clock();
+  live.samples+=data.samples.length;live.queue.push(data.samples);
+ }else return;
  if(live.queue.length>LIVE_QUEUE){failLiveStream(live,'Audio upload fell behind.');return;}
  pumpLive(live);
 }
@@ -1244,6 +1247,7 @@ async function pumpLive(live){
  if(!live.ok||live.sending||live.failed||live.cancelled||!live.queue.length){if(!live.sending&&!live.queue.length)for(const resolve of live.waiters.splice(0))resolve();return;}
  live.sending=true;const chunk=live.queue.shift();
  try{
+  if(chunk===null){await api('/api/stream/hold',{jobId:live.jobId,nextSeq:live.seq});return;}
   const response=await fetch('/api/stream/chunk',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Relay-Token':csrf,'X-Relay-Stream-Job':live.jobId,'X-Relay-Stream-Seq':String(live.seq)},body:chunk});
   const r=await response.json();if(!response.ok)throw new Error(tr(r.error)||'Audio upload failed.');
   live.seq++;live.sentSamples+=chunk.length;
@@ -1346,7 +1350,7 @@ function toggleRecordingPause(){
  if(pause){
   recorder.pause();
   for(const track of audioStream.getTracks())track.enabled=false;
-  liveStream?.node?.port.postMessage('pause');
+  liveStream?.node?.port.postMessage(liveStream.online?'end-section':'pause');
   clearTimeout(recordTimer);timeLeft=Math.max(0,timeLeft-(clock()-activeSince));
   stopLevel();keepPausedLive();
  }else{

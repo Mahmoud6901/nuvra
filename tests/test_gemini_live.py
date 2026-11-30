@@ -49,6 +49,9 @@ class Socket:
     def audio_frames(self):
         return [m['realtimeInput']['audio'] for m in self.messages if 'audio' in m.get('realtimeInput', {})]
 
+    def pcm(self):
+        return b''.join(base64.b64decode(f['data']) for f in self.audio_frames())
+
 
 class GeminiLiveTests(unittest.TestCase):
     pcm = bytes(range(256)) * 30
@@ -119,6 +122,50 @@ class GeminiLiveTests(unittest.TestCase):
         self.assertEqual(connect.call_count, 2)
         replay = b''.join(base64.b64decode(frame['data']) for frame in second.audio_frames())
         self.assertEqual(replay, self.pcm)
+
+    def test_pause_then_immediate_resume_starts_fresh_language_detection(self):
+        before, after = 'اكتب ملاحظة', 'when the note is new.'
+        first, resumed = Socket(before), Socket(after)
+        job, connect = self.job(first, resumed, keywords=['JEV'])
+        arabic, english = self.pcm[:90], self.pcm[90:]
+        job.append(0, arabic)
+        with self.assertRaises(ValueError):
+            job.end_section(2)
+        job.end_section(1)
+        job.append(1, english)
+        self.assertTrue(resumed.audio_received.wait(3))
+        resumed.publish(interimInputTranscription={'text': 'when the note'})
+        self.preview(job, before + ' when the note')
+        self.assertEqual(job.finish(len(self.pcm) // 2, 1, timeout=4), before + ' ' + after)
+        self.assertEqual((first.pcm(), resumed.pcm()), (arabic, english))
+        self.assertEqual(resumed.messages[0]['setup']['inputAudioTranscription'],
+                         {'languageCodes': ['ar-EG', 'en-US'], 'customVocabulary': ['JEV']})
+        self.assertEqual(connect.call_count, 2)
+
+    def test_finish_while_paused_skips_empty_sections(self):
+        first = Socket(self.final)
+        job, connect = self.job(first)
+        job.end_section(0)
+        job.append(0, self.pcm)
+        job.end_section(1)
+        job.end_section(1)
+        self.assertTrue(first.closed.wait(3))
+        self.assertIsNone(job.text)
+        self.assertEqual(self.finish(job), self.final)
+        connect.assert_called_once()
+
+    def test_reconnect_after_resume_only_replays_audio_since_pause(self):
+        first, interrupted, retry = Socket(self.final), Socket(), Socket('when the note is new.')
+        job, _ = self.job(first, interrupted, retry)
+        job.append(0, self.pcm[:160])
+        job.end_section(1)
+        job.append(1, self.pcm[160:])
+        self.assertTrue(interrupted.audio_received.wait(3))
+        interrupted.publish(interimInputTranscription={'text': 'old preview'})
+        self.preview(job, self.final + ' old preview')
+        interrupted.incoming.put(ConnectionError('offline'))
+        self.assertEqual(job.finish(len(self.pcm) // 2, 1, timeout=4), self.final + ' when the note is new.')
+        self.assertEqual(retry.pcm(), self.pcm[160:])
 
     def test_cancel_while_waiting_for_final(self):
         socket = Socket()

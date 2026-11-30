@@ -103,6 +103,21 @@ class StreamRoutes(unittest.TestCase):
             self.assertFalse(response.get('learning'))
             self.assertFalse(speech.TRANSCRIBE_LOCK.locked())
 
+    def test_gemini_pause_and_resume_keep_both_languages_in_the_final_transcript(self):
+        job = 'gemini-pause-' + 'x' * 24
+        first, second = Socket('اكتب ملاحظة'), Socket('when the note is new.')
+        with patch.object(gemini_live, 'open_socket', side_effect=[first, second]), patch.object(
+                speech, 'load_gemini_key', return_value='synthetic-key'):
+            self.assertEqual(self.post('/api/stream/start', {'jobId': job, 'provider': 'gemini'})[0], 200)
+            self.assertEqual(self.chunk(job, 0, bytes(1600))[0], 200)
+            self.assertEqual(self.post('/api/stream/hold', {'jobId': job, 'nextSeq': 2})[0], 400)
+            self.assertEqual(self.post('/api/stream/hold', {'jobId': job, 'nextSeq': 1})[0], 200)
+            self.assertEqual(self.post('/api/stream/hold', {'jobId': job})[0], 200)
+            self.assertEqual(self.chunk(job, 1, bytes(3200))[0], 200)
+            status, result = self.post('/api/stream/finish', {'jobId': job, 'lastSeq': 1, 'totalSamples': 2400})
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result['rawText'], 'اكتب ملاحظة when the note is new.')
+
     def test_explicit_gemini_retry_uses_the_same_provider_for_the_saved_wav(self):
         headers = {'Content-Type': 'audio/wav', 'X-Relay-Provider': 'gemini'}
         heard = 'خلّي اسم المشروع JEV'
