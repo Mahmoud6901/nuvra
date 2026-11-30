@@ -368,13 +368,29 @@ class DesktopApi:
                 'choices': {choice: binding[0] for choice, binding in RecordingHotkey.CHOICES.items()}}
 
     def set_shortcut(self, choice, token):
-        if token != server.CSRF or not self._capture or choice not in RecordingHotkey.CHOICES:
+        if token != server.CSRF or not self._capture:
             raise ValueError('Invalid shortcut.')
         with self._capture.lock:
-            self._capture.hotkey.stop()
-            self._capture.hotkey = RecordingHotkey(self._capture.toggle, choice)
-            self._capture.hotkey.start()
-            store.set_setting('capture_shortcut', choice)
+            parsed = RecordingHotkey.parse(choice)
+            if not parsed:
+                return {**self.shortcut_status(token), 'warning': 'استخدم Ctrl أو Alt أو مفتاح النظام مع حرف أو رقم، أو مفتاح تعديل مع Space، أو F1–F11.'}
+            edit = 'meta' if sys.platform == 'darwin' else 'ctrl'
+            if parsed[0] in (edit + '-c', edit + '-v', edit + '-x'):
+                return {**self.shortcut_status(token), 'warning': 'الاختصار ده بيستخدمه النسخ أو القص أو اللصق. اختار اختصار تاني.'}
+            previous = self._capture.hotkey
+            if previous.choice == parsed[0] and previous.registered:
+                return self.shortcut_status(token)
+            candidate = RecordingHotkey(self._capture.toggle, parsed[0])
+            try:
+                candidate.start()
+                if not candidate.registered:
+                    return {**self.shortcut_status(token), 'warning': candidate.error or 'اختصار التسجيل ما اشتغلش. أعد تشغيل البرنامج أو اختار اختصار تاني.'}
+                store.set_setting('capture_shortcut', candidate.choice)
+                self._capture.hotkey = candidate
+            finally:
+                if self._capture.hotkey is not candidate:
+                    candidate.stop()
+            previous.stop()
         return self.shortcut_status(token)
 
     def open_quick(self, token):

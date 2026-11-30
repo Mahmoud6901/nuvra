@@ -60,7 +60,7 @@ A small recording pill appears while you speak. Finishing processes the text and
 | Cancel recording | **Esc** or **✕** in the pill | **Escape** or **✕** in the pill |
 | Paste copied text manually | **Ctrl + V** | **Command + V** |
 
-Choose a different recording shortcut in **Settings**. Windows also offers **Ctrl + Alt + R** and **Ctrl + Shift + Space**; macOS offers **Control + Option + R** and **Control + Shift + Space**. After pasting, you control when to submit the text in the destination app.
+In **Settings → Recording shortcut**, choose a preset or **Custom shortcut…**. Press your combination in the field or type its name, such as `Ctrl + Alt + M`, then choose **Save shortcut**. If the operating system refuses the combination, Nuvra shows a warning and keeps your current shortcut. Shortcuts used only inside another app may still be available globally. After pasting, you control when to submit the text in the destination app.
 
 With **Wispr Flow** selected, Nuvra's shortcut opens the capture pill. Use Flow's own shortcut to dictate into it. Nuvra prepares and pastes the text after Flow's output settles.
 

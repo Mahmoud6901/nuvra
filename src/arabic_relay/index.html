@@ -169,6 +169,13 @@ const RELAY_EN={
  "إصدارات البرامج وكارت الشاشة ومسارات الأدوات، عشان تبعتها في GitHub issue. مفيهاش كلام ولا صوت.":"App versions, graphics card and tool paths, to send in a GitHub issue. It contains no speech or audio.",
  "الجديد":"What's new",
  "أعد التشغيل وحدّث":"Restart and update",
+ "اختصار مخصّص…":"Custom shortcut…",
+ "الاختصار الجديد":"New shortcut",
+ "حفظ الاختصار":"Save shortcut",
+ "الاختصار ده بيستخدمه النسخ أو القص أو اللصق. اختار اختصار تاني.":"That shortcut is used for copying, cutting or pasting. Choose another shortcut.",
+ "اضغط الاختصار هنا. لو تطبيق تاني استجاب، اكتب اسم الاختصار عشان تفحصه.":"Press the shortcut here. If another app responds, type the shortcut’s name to check it.",
+ "استخدم Ctrl أو Alt أو مفتاح النظام مع حرف أو رقم، أو مفتاح تعديل مع Space، أو F1–F11.":"Use Ctrl, Alt or the system key with a letter or number, a modifier with Space, or F1–F11.",
+ "اختصار التسجيل الحالي: {shortcut}":"Current recording shortcut: {shortcut}",
  "حمّله بنفسك":"Download it yourself",
  "البرنامج اتقفل فجأة آخر مرة. انسخ معلومات التشخيص وابعتها في GitHub issue.":"The app closed unexpectedly last time. Copy the diagnostics and send them in a GitHub issue.",
  "نسخ التشخيص":"Copy diagnostics",
@@ -688,7 +695,14 @@ dialog p{margin-bottom:10px;color:var(--muted);font-size:14px}
   </section>
   <section class="group" id="languageSettings"><h2>اللغة</h2><div class="mode-buttons" role="group" aria-label="لغة البرنامج"><button class="btn" id="languageArabic" lang="ar" aria-pressed="true">العربية</button><button class="btn" id="languageEnglish" lang="en" aria-pressed="false">English</button></div><p class="group-help">بتغيّر لغة البرنامج بس. البرومبت بيفضل بالإنجليزي.</p></section>
   <section class="group"><h2>طريقة الكتابة</h2><div class="mode-buttons" role="group" aria-label="طريقة الكتابة"><button class="btn" id="craftMode" aria-pressed="true">برومبت منظّم</button><button class="btn" id="inlineMode" aria-pressed="false">ترجمة العربي بس</button></div><p class="group-help" id="modeHelp"></p></section>
-  <section class="group" id="shortcutSettings" hidden><h2>الاختصار</h2><div class="setting"><label for="shortcutChoice">اختصار التسجيل</label><select id="shortcutChoice" dir="ltr"><option value="ctrl-alt-space">Ctrl + Alt + Space</option><option value="ctrl-alt-r">Ctrl + Alt + R</option><option value="ctrl-shift-space">Ctrl + Shift + Space</option></select></div><p class="group-help" id="shortcutHelp" role="status">سيب البرنامج مفتوح أو متصغّر. الاختصار بيبدأ التسجيل وبيوقفه.</p><p class="group-help" id="shortcutStatus" hidden></p><p class="group-help" id="captureKeysHelp">أثناء التسجيل: {finish} لإنهاء التسجيل واللصق، وEsc للإلغاء.</p></section>
+  <section class="group" id="shortcutSettings" hidden><h2>الاختصار</h2><div class="setting"><label for="shortcutChoice">اختصار التسجيل</label><select id="shortcutChoice" dir="ltr"><option value="ctrl-alt-space">Ctrl + Alt + Space</option><option value="ctrl-alt-r">Ctrl + Alt + R</option><option value="ctrl-shift-space">Ctrl + Shift + Space</option><option value="custom">اختصار مخصّص…</option></select></div>
+   <div class="provider-settings" id="customShortcut" hidden>
+    <label for="shortcutInput">الاختصار الجديد</label>
+    <input class="field" type="text" id="shortcutInput" dir="ltr" placeholder="Ctrl + Alt + M" autocomplete="off" spellcheck="false" maxlength="80" aria-describedby="shortcutHint shortcutWarning">
+    <p class="group-help" id="shortcutHint">اضغط الاختصار هنا. لو تطبيق تاني استجاب، اكتب اسم الاختصار عشان تفحصه.</p>
+    <div class="inline-actions"><button class="btn" id="saveShortcut">حفظ الاختصار</button></div>
+   </div>
+   <p class="group-help" id="shortcutWarning" role="alert" hidden></p><p class="group-help" id="shortcutHelp" role="status">سيب البرنامج مفتوح أو متصغّر. الاختصار بيبدأ التسجيل وبيوقفه.</p><p class="group-help" id="shortcutStatus" hidden></p><p class="group-help" id="captureKeysHelp">أثناء التسجيل: {finish} لإنهاء التسجيل واللصق، وEsc للإلغاء.</p></section>
   <section class="group"><h2>الشكل</h2><button class="btn" id="themeToggle" aria-label="غيّر للوضع الفاتح"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg><span>الوضع الفاتح</span></button></section>
   <section class="group" id="aboutSettings"><h2>التحديثات</h2><p id="appVersion">Nuvra</p><div class="setting"><label for="updateMode">طريقة التحديث</label><select id="updateMode"><option value="auto">تلقائي</option><option value="notify">تنبيه بس</option><option value="off">إيقاف</option></select></div><label class="choice"><input id="installOnQuit" type="checkbox" checked>ثبّت التحديثات لما أقفل البرنامج</label></section>
   <details class="group" id="advancedSettings"><summary>متقدم</summary>
@@ -1537,17 +1551,56 @@ function scheduleQuickPrompt(){
 
 $('arabic').addEventListener('compositionstart',()=>{if(quickCapture){quickComposing=true;clearTimeout(quickTimer);quickTimer=null;}});
 $('arabic').addEventListener('compositionend',()=>{quickComposing=false;scheduleQuickPrompt();});
+let activeShortcut=null,shortcutSaving=false;
 function showShortcut(s){
+ activeShortcut=s;
  relayKeys=s.platform==='darwin'?{copy:'Command + C',paste:'Command + V',finish:'Return'}:{copy:'Ctrl + C',paste:'Ctrl + V',finish:'Enter'};
  for(const option of $('shortcutChoice').options||[])if(s.choices?.[option.value])option.textContent=s.choices[option.value];
  $('captureKeysHelp').textContent=tr('أثناء التسجيل: {finish} لإنهاء التسجيل واللصق، وEsc للإلغاء.');
- shortcutLabel=s.label||'Ctrl + Alt + Space';$('shortcutChoice').value=s.choice||'ctrl-alt-space';$('topShortcut').textContent=shortcutLabel;
+ shortcutLabel=s.label||'Ctrl + Alt + Space';const choice=s.choice||'ctrl-alt-space';
+ const custom=!!s.choice&&!!s.choices&&!Object.hasOwn(s.choices,choice);
+ $('shortcutChoice').value=custom?'custom':choice;$('customShortcut').hidden=!custom;
+ $('shortcutInput').value=custom?shortcutLabel:'';$('topShortcut').textContent=shortcutLabel;
+ $('shortcutWarning').hidden=true;
  $('shortcutStatus').hidden=quickCapture||!s.error&&!!s.available;$('shortcutStatus').textContent=s.available?'':tr(s.error)||tr('اختصار التسجيل بيشتغل…');
  $('shortcutHelp').textContent=tr(s.error)||tr('سيب البرنامج مفتوح أو متصغّر. الاختصار بيبدأ التسجيل وبيوقفه. مع Wispr Flow أو Granola، استخدم اختصار التطبيق نفسه بعد ما الشريط يظهر.');
  if(historyLoaded&&!historyItems.length)renderHistory();
 }
-$('shortcutChoice').addEventListener('change',async()=>{
- try{showShortcut(await window.pywebview.api.set_shortcut($('shortcutChoice').value,csrf));}catch(e){notice(e.message);}
+function shortcutWarning(message){
+ const warning=$('shortcutWarning');
+ warning.textContent=[tr(message),activeShortcut?.available?tr('اختصار التسجيل الحالي: {shortcut}',{shortcut:activeShortcut.label}):''].filter(Boolean).join(' ');
+ warning.hidden=false;
+}
+async function saveRecordingShortcut(choice){
+ if(shortcutSaving)return;
+ shortcutSaving=true;$('saveShortcut').disabled=true;$('shortcutChoice').disabled=true;$('shortcutInput').readOnly=true;
+ try{
+  const status=await window.pywebview.api.set_shortcut(choice,csrf);
+  if(status.warning){
+   if($('customShortcut').hidden)showShortcut(status);
+   shortcutWarning(status.warning);
+  }else{showShortcut(status);$('shortcutHelp').textContent=tr('اختصار التسجيل الحالي: {shortcut}',{shortcut:status.label});}
+ }catch(e){if($('customShortcut').hidden&&activeShortcut)showShortcut(activeShortcut);shortcutWarning(e.message);}
+ finally{shortcutSaving=false;$('saveShortcut').disabled=false;$('shortcutChoice').disabled=false;$('shortcutInput').readOnly=false;}
+}
+$('shortcutChoice').addEventListener('change',()=>{
+ const custom=$('shortcutChoice').value==='custom';$('customShortcut').hidden=!custom;$('shortcutWarning').hidden=true;
+ if(custom){$('shortcutInput').focus();return;}
+ return saveRecordingShortcut($('shortcutChoice').value);
+});
+$('saveShortcut').addEventListener('click',()=>saveRecordingShortcut($('shortcutInput').value));
+$('shortcutInput').addEventListener('keydown',event=>{
+ if(event.isComposing||shortcutSaving)return;
+ if(event.key==='Enter'){event.preventDefault();if(!event.repeat)$('saveShortcut').click();return;}
+ const mods=[event.ctrlKey?'Ctrl':'',event.altKey?(activeShortcut?.platform==='darwin'?'Option':'Alt'):'',
+             event.shiftKey?'Shift':'',event.metaKey?(activeShortcut?.platform==='darwin'?'Command':'Win'):''].filter(Boolean);
+ const functionKey=/^F(?:[1-9]|10|11)$/.test(event.code);
+ if((!mods.length&&!functionKey)||(mods.length===1&&event.shiftKey&&/^(Key[A-Z]|Digit[0-9])$/.test(event.code)))return;
+ // Keep field editing shortcuts available. These combinations can still be entered as text.
+ if(mods.length===1&&(event.ctrlKey||event.metaKey)&&['KeyA','KeyC','KeyX','KeyV','KeyZ'].includes(event.code))return;
+ const key=/^Key[A-Z]$/.test(event.code)?event.code.slice(3):/^Digit[0-9]$/.test(event.code)?event.code.slice(5):
+           event.code==='Space'||functionKey?event.code:'';
+ if(key){event.preventDefault();$('shortcutInput').value=[...mods,key].join(' + ');$('shortcutWarning').hidden=true;}
 });
 window.relayQuickToggle=async()=>{
  if(!quickCapture||busy||inlinePendingId||quickTimer)return;   // still working: the pill already shows it

@@ -168,6 +168,19 @@ class Delivery(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS integration')
 class Shortcuts(unittest.TestCase):
+    def test_native_reservation_refuses_conflict_and_releases(self):
+        macos.AppKit.NSApplication.sharedApplication()
+        key = macos.RecordingHotkey(Mock(), 'Ctrl + Option + Shift + Command + F9')
+        release = macos.reserve_shortcut(key.key, key.modifiers)
+        self.assertIsNotNone(release)
+        try:
+            self.assertIsNone(macos.reserve_shortcut(key.key, key.modifiers))
+        finally:
+            release()
+        reacquired = macos.reserve_shortcut(key.key, key.modifiers)
+        self.assertIsNotNone(reacquired)
+        reacquired()
+
     def test_native_status_exposes_mac_choices(self):
         capture = Mock(hotkey=macos.RecordingHotkey(Mock(), 'ctrl-alt-r'))
         api = desktop.DesktopApi(capture)
@@ -181,6 +194,7 @@ class Shortcuts(unittest.TestCase):
         for choice in macos.RecordingHotkey.CHOICES:
             with self.subTest(choice=choice), ExitStack() as stack:
                 key = macos.RecordingHotkey(Mock(), choice)
+                stack.enter_context(patch.object(macos, 'reserve_shortcut'))
                 stack.enter_context(patch.object(macos.AX, 'AXIsProcessTrusted', return_value=True))
                 create = stack.enter_context(patch.object(macos.Q, 'CGEventTapCreate', return_value='tap'))
                 thread = stack.enter_context(patch.object(macos.threading, 'Thread'))
@@ -210,6 +224,16 @@ class Shortcuts(unittest.TestCase):
         self.assertFalse(key.registered)
         self.assertTrue(key.ready.is_set())
         self.assertIn('Accessibility', key.error)
+
+    def test_conflict_aborts_before_installing_event_tap(self):
+        key = macos.RecordingHotkey(Mock(), 'Command + Shift + M')
+        self.assertEqual((key.key, key.choice), (46, 'shift-meta-m'))
+        with patch.object(macos.AX, 'AXIsProcessTrusted', return_value=True), \
+                patch.object(macos, 'reserve_shortcut', return_value=None), patch.object(macos.Q, 'CGEventTapCreate') as tap:
+            key._run()
+        tap.assert_not_called()
+        self.assertFalse(key.registered)
+        self.assertIn(key.label, key.error)
 
     def test_capture_consumes_repeat_and_key_up_during_shutdown(self):
         key = macos.CaptureHotkeys(Mock(), Mock())

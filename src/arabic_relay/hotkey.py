@@ -2,6 +2,7 @@
 import ctypes
 from ctypes import wintypes
 import logging
+import re
 import threading
 
 
@@ -9,16 +10,35 @@ class RecordingHotkey:
     ID = 0x4152
     STOP = 0x8001
     RELEASE_KEYS = ()
+    MODIFIERS = {'ctrl': ('Ctrl', 2), 'alt': ('Alt', 1), 'shift': ('Shift', 4), 'meta': ('Win', 8)}
+    KEYS = {**{c: ord(c.upper()) for c in 'abcdefghijklmnopqrstuvwxyz0123456789'},
+            **{f'f{i}': 0x6f + i for i in range(1, 12)}, 'space': 0x20}
+    BASE_FLAGS = 0x4000  # MOD_NOREPEAT
     CHOICES = {
         'ctrl-alt-space': ('Ctrl + Alt + Space', 0x4003, 0x20),
         'ctrl-alt-r': ('Ctrl + Alt + R', 0x4003, 0x52),
         'ctrl-shift-space': ('Ctrl + Shift + Space', 0x4006, 0x20),
     }  # Modifier 0x4000 suppresses key-repeat.
 
+    @classmethod
+    def parse(cls, choice):
+        if not isinstance(choice, str) or len(choice) > 80:
+            return None
+        parts = re.split(r'\s*[-+]\s*', choice.strip().lower())
+        aliases = {'control': 'ctrl', 'option': 'alt', 'win': 'meta', 'windows': 'meta', 'command': 'meta', 'cmd': 'meta'}
+        mods = [aliases.get(m, m) for m in parts[:-1]]
+        key = parts[-1]
+        if (key not in cls.KEYS or len(mods) != len(set(mods)) or not set(mods) <= cls.MODIFIERS.keys()
+                or (not mods and not re.fullmatch(r'f\d+', key)) or (mods == ['shift'] and len(key) == 1)):
+            return None
+        ordered = [m for m in cls.MODIFIERS if m in mods]
+        label = ' + '.join([cls.MODIFIERS[m][0] for m in ordered] + [key.capitalize() if key == 'space' else key.upper()])
+        flags = cls.BASE_FLAGS | sum(cls.MODIFIERS[m][1] for m in ordered)
+        return '-'.join([*ordered, key]), label, flags, cls.KEYS[key]
+
     def __init__(self, callback, choice='ctrl-alt-space'):
         self.callback = callback
-        self.choice = choice if choice in self.CHOICES else 'ctrl-alt-space'
-        self.label, self.modifiers, self.key = self.CHOICES[self.choice]
+        self.choice, self.label, self.modifiers, self.key = self.parse(choice) or self.parse('ctrl-alt-space')
         self.thread_id = None
         self.error = None
         self.registered = False

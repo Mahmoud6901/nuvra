@@ -70,6 +70,30 @@ class Shortcut(unittest.TestCase):
         capture.finish(window)
         window.evaluate_js.assert_not_called()
 
+    def test_custom_binding_round_trip_and_validation(self):
+        key = hotkey.RecordingHotkey(None, 'Shift + Control + M')
+        self.assertEqual((key.choice, key.label, key.modifiers, key.key),
+                         ('ctrl-shift-m', 'Ctrl + Shift + M', 0x4006, 0x4D))
+        self.assertEqual(hotkey.RecordingHotkey(None, key.choice).key, key.key)
+        self.assertEqual(hotkey.RecordingHotkey.parse('F8'), ('f8', 'F8', 0x4000, 0x77))
+        for bad in ('m', 'Shift + A', 'Ctrl + Ctrl + 2', 'Ctrl + F12', 'Ctrl +', None):
+            self.assertIsNone(hotkey.RecordingHotkey.parse(bad))
+
+    def test_conflicting_replacement_keeps_working_registration_and_setting(self):
+        capture = desktop.QuickCapture()
+        original = capture.hotkey
+        original.registered = True
+        api = desktop.DesktopApi(capture)
+        def refused(key):
+            key.error = 'already in use'
+        with patch.object(hotkey.RecordingHotkey, 'start', refused), patch.object(desktop.store, 'set_setting') as save:
+            result = api.set_shortcut('Ctrl + Shift + 7', desktop.server.CSRF)
+        self.assertIs(capture.hotkey, original)
+        self.assertFalse(original.stopping.is_set())
+        self.assertEqual(result['warning'], 'already in use')
+        self.assertTrue(result['available'])
+        save.assert_not_called()
+
     def test_conflict_is_visible_and_does_not_unregister_another_app(self):
         user = MagicMock()
         user.RegisterHotKey.return_value = False

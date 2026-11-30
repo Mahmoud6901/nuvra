@@ -1,5 +1,6 @@
 """macOS desktop integration. Imported only on macOS; no input is sent on import."""
 from dataclasses import dataclass
+import ctypes
 import logging
 import os
 import threading
@@ -8,7 +9,7 @@ import time
 import AppKit
 import ApplicationServices as AX
 import Quartz as Q
-from Foundation import NSBundle
+from Foundation import NSBlockOperation, NSBundle, NSOperationQueue, NSThread
 from CoreFoundation import CFEqual
 
 from .hotkey import RecordingHotkey as WindowsHotkey
@@ -140,7 +141,61 @@ class MacOS:
         Q.CGEventPost(Q.kCGHIDEventTap, up)
 
 
+class _HotKeyID(ctypes.Structure):
+    _fields_ = [('signature', ctypes.c_uint32), ('id', ctypes.c_uint32)]
+
+
+def reserve_shortcut(key, modifiers):
+    """Hold an exclusive Carbon registration. The Quartz tap handles the actual presses."""
+    carbon = ctypes.CDLL('/System/Library/Frameworks/Carbon.framework/Carbon')
+    carbon.GetApplicationEventTarget.restype = ctypes.c_void_p
+    carbon.RegisterEventHotKey.argtypes = [ctypes.c_uint32, ctypes.c_uint32, _HotKeyID, ctypes.c_void_p,
+                                           ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+    carbon.RegisterEventHotKey.restype = ctypes.c_int32
+    carbon.UnregisterEventHotKey.argtypes = [ctypes.c_void_p]
+    flags = sum(flag for mask, flag in ((Q.kCGEventFlagMaskCommand, 256), (Q.kCGEventFlagMaskShift, 512),
+                                        (Q.kCGEventFlagMaskAlternate, 2048), (Q.kCGEventFlagMaskControl, 4096))
+                if modifiers & mask)
+    handle = ctypes.c_void_p()
+    status = None
+
+    def register():
+        nonlocal status
+        status = carbon.RegisterEventHotKey(key, flags, _HotKeyID(0x4E757672, flags << 8 | key),
+                                            carbon.GetApplicationEventTarget(), 1, ctypes.byref(handle))
+
+    queue = NSOperationQueue.mainQueue()
+    if NSThread.isMainThread():
+        register()
+    else:
+        queue.addOperations_waitUntilFinished_([NSBlockOperation.blockOperationWithBlock_(register)], True)
+
+    def unregister():
+        carbon.UnregisterEventHotKey(handle)
+
+    if status != 0 or not handle.value:
+        return None
+
+    def release():
+        if NSThread.isMainThread():
+            unregister()
+        else:
+            queue.addOperationWithBlock_(unregister)
+
+    return release
+
+
 class RecordingHotkey(WindowsHotkey):
+    BASE_FLAGS = 0
+    MODIFIERS = {'ctrl': ('Control', Q.kCGEventFlagMaskControl), 'alt': ('Option', Q.kCGEventFlagMaskAlternate),
+                 'shift': ('Shift', Q.kCGEventFlagMaskShift), 'meta': ('Command', Q.kCGEventFlagMaskCommand)}
+    # ANSI physical key codes, including when the active writing language is Arabic.
+    KEYS = dict(zip('abcdefghijklmnopqrstuvwxyz0123456789',
+                    (0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13,
+                     7, 16, 6, 29, 18, 19, 20, 21, 23, 22, 26, 28, 25)))
+    KEYS.update({f'f{i}': key for i, key in enumerate((122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103), 1)})
+    KEYS['space'] = 49
+    RESERVE_RECORDING_SHORTCUT = True
     CHOICES = {
         'ctrl-alt-space': ('Control + Option + Space', Q.kCGEventFlagMaskControl | Q.kCGEventFlagMaskAlternate, 49),
         'ctrl-alt-r': ('Control + Option + R', Q.kCGEventFlagMaskControl | Q.kCGEventFlagMaskAlternate, 15),
@@ -149,6 +204,7 @@ class RecordingHotkey(WindowsHotkey):
 
     def _run(self):
         tap = source = None
+        release = None
         held = set()
         mask = Q.kCGEventFlagMaskShift | Q.kCGEventFlagMaskControl | Q.kCGEventFlagMaskAlternate | Q.kCGEventFlagMaskCommand
         bindings = self.bindings()
@@ -175,6 +231,11 @@ class RecordingHotkey(WindowsHotkey):
             if not AX.AXIsProcessTrusted():
                 self.error = 'Allow Nuvra in System Settings > Privacy & Security > Accessibility, then restart Nuvra.'
                 return
+            if self.RESERVE_RECORDING_SHORTCUT:
+                release = reserve_shortcut(self.key, self.modifiers)
+                if release is None:
+                    self.error = f'{self.label} مش متاح، وممكن تطبيق تاني بيستخدمه. اختار اختصار تاني من الإعدادات.'
+                    return
             tap = Q.CGEventTapCreate(Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionDefault,
                                      (1 << Q.kCGEventKeyDown) | (1 << Q.kCGEventKeyUp), event_callback, None)
             if tap is None:
@@ -196,6 +257,8 @@ class RecordingHotkey(WindowsHotkey):
                 Q.CFMachPortInvalidate(tap)
             if source is not None:
                 Q.CFRunLoopRemoveSource(Q.CFRunLoopGetCurrent(), source, Q.kCFRunLoopCommonModes)
+            if release:
+                release()
             self.registered = False
             self.ready.set()
 
@@ -206,6 +269,7 @@ class RecordingHotkey(WindowsHotkey):
 
 
 class CaptureHotkeys(RecordingHotkey):
+    RESERVE_RECORDING_SHORTCUT = False
     def __init__(self, finish, cancel):
         super().__init__(finish)
         self.cancel = cancel
