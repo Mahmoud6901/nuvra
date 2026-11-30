@@ -18,6 +18,8 @@ class Recorder{
  static isTypeSupported(t){return t==='audio/webm;codecs=opus';}
  constructor(){this.state='inactive';}
  start(){this.state='recording';}
+ pause(){assert.equal(this.state,'recording');this.state='paused';}
+ resume(){assert.equal(this.state,'paused');this.state='recording';}
  stop(){this.state='inactive';this.ondataavailable({data:new Blob([new Uint8Array([26,69,223,163,1])])});queueMicrotask(()=>this.onstop());}
 }
 class MockAudioContext{
@@ -44,6 +46,7 @@ const context=vm.createContext({console,crypto:require('node:crypto'),Blob,Map,S
   else if(url==='/api/speech/prepare'||url==='/api/speech/cancel-prepare')data={prepared:true};
   else if(url==='/api/vocabulary')data={words:[],corrections:[]};
   else if(url==='/api/stream/start')data={accepted:true};
+  else if(url==='/api/stream/hold')data={active:true};
   else if(url==='/api/stream/chunk'){if(chunkFailure){ok=false;data={error:'Recording audio arrived out of order.'};}else data={seq:Number(options.headers['X-Relay-Stream-Seq']),provisional:'عايز أعمل redesign'};}
   else if(url==='/api/stream/finish'){if(finishGate)await finishGate;if(finishFailure){ok=false;data={error:'This recording is no longer active.'};}else data={text:'عايز أعمل redesign للصفحة',rawText:'عايز أعمل redesign للصفحة',timings:{path:geminiQuick?'gemini-live':'incremental',stopToFinalMs:420}};}
   else if(url==='/api/stream/cancel')data={cancelled:true};
@@ -63,6 +66,18 @@ const count=url=>requests.filter(r=>r.url===url).length;
 async function record(){if(quickMode)await context.window.relayQuickToggle();else await nodes.get('record').click();await flush();}
 async function stop(){await nodes.get('stopRecording').click();await flush(8);}
 (async()=>{
+ // A pause cuts both within a 100 ms frame and at Finish. No samples from the gap reach the server.
+ let Processor;
+ const frames=[];
+ class AudioWorkletProcessor {constructor(){this.port={postMessage:data=>frames.push(data)};}}
+ const processorSource=fs.readFileSync(require('node:path').join(__dirname,'..','src','arabic_relay','assets','pcm-capture.js'),'utf8');
+ vm.runInNewContext(processorSource,{AudioWorkletProcessor,registerProcessor:(_,cls)=>{Processor=cls;}});
+ const processor=new Processor(),control=data=>processor.port.onmessage({data});
+ processor.process([[Float32Array.of(.5)]]);control('pause');
+ processor.process([[new Float32Array(5000).fill(1)]]);control('resume');
+ processor.process([[Float32Array.of(-.5)]]);control('pause');control('flush');
+ assert.deepEqual(Array.from(frames[0].samples),[16383,-16384]);
+ assert.equal(frames[1].type,'flushed');
  await flush();
  if(quickMode){
   // Shortcut capture: provisional text never reaches the paste path; the final prompt pastes exactly once.
@@ -79,6 +94,27 @@ async function stop(){await nodes.get('stopRecording').click();await flush(8);}
    assert.equal(count('/api/speech/prepare'),0);
   }
   assert.equal(pastes.length,0);
+  const pause=nodes.get('capturePause'),worklet=workletNodes.at(-1);
+  assert.equal(pause.hidden,false);
+  let now=vm.runInContext('activeSince',context)+10000;
+  context.performance={now:()=>now};
+  await pause.click();await flush();
+  assert.equal(context.document.documentElement.dataset.pill,'paused');
+  assert.ok(worklet.messages.includes('pause'));
+  assert.equal(count('/api/stream/hold'),1);
+  assert.equal(preview.hidden,true);
+  assert.equal(count('/api/stream/finish'),0);
+  assert.equal(pastes.length,0);
+  now+=600000;
+  await pause.click();await flush();
+  assert.equal(vm.runInContext('timeLeft',context),290000);
+  assert.equal(vm.runInContext('activeSince',context),now);
+  assert.equal(context.document.documentElement.dataset.pill,'listening');
+  assert.equal(preview.hidden,false);
+  assert.ok(worklet.messages.includes('resume'));
+  worklet.emit(new Int16Array(800));await flush();
+  await pause.click();await flush(); // Finishing while paused includes both spans, once.
+  delete context.performance;
   finishGate=new Promise(resolve=>{context.releaseFinish=resolve;});
   const stopping=stop();await flush();
   assert.equal(pastes.length,0);
@@ -86,6 +122,9 @@ async function stop(){await nodes.get('stopRecording').click();await flush(8);}
   assert.equal(count('/api/transcribe'),0);
   assert.equal(preview.hidden,true);
   assert.equal(pastes.length,1);
+  assert.equal(pause.hidden,true);
+  const finished=JSON.parse(requests.find(r=>r.url==='/api/stream/finish').options.body);
+  assert.deepEqual([finished.lastSeq,finished.totalSamples],[2,20800]);
   assert.equal(pastes[0].english,inlineQuick?'I want to redesign the page':'Redesign the home page.');
   assert.ok(!pastes[0].english.includes('عايز'));
   assert.ok(!stages.includes('review'),'Stop, transcription, preparation and paste never expand the window');

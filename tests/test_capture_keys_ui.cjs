@@ -14,10 +14,13 @@ const {boot,flush}=require('./test_translation_ui.cjs');
  assert.ok(key('Enter',{repeat:true}));assert.equal(stops,1);
  record();assert.ok(key('Escape'));assert.equal(closed,1);assert.equal(stops,2);
  assert.equal(vm.runInContext('discardAudio',app.context),true);
+ record();vm.runInContext("recorder.state='paused'",app.context);
+ assert.ok(key('Escape'));assert.equal(closed,2);assert.equal(stops,3);
+ assert.equal(vm.runInContext('discardAudio',app.context),true);
  for(const modifiers of [{shiftKey:true},{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true}]){
-  record();assert.equal(key('Enter',modifiers),false);assert.equal(stops,2);
+  record();assert.equal(key('Enter',modifiers),false);assert.equal(stops,3);
  }
- vm.runInContext('listening=false;busy=true',app.context);app.context.window.relayQuickFinish();assert.equal(stops,2);
+ vm.runInContext('listening=false;busy=true',app.context);app.context.window.relayQuickFinish();assert.equal(stops,3);
  assert.equal(app.posted('/api/send').length,0);
  const main=boot();await flush();let prevented=false;
  main.context.quickKeydown({key:'Enter',preventDefault(){prevented=true;}});assert.equal(prevented,false);

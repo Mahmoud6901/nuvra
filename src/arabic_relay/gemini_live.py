@@ -194,6 +194,7 @@ class Job:
         self.pcm = bytearray()
         self.next_seq = 0
         self.closed = False
+        self.paused = False
         self.cancelled = threading.Event()
         self.provisional = ''
         self.text = None
@@ -218,6 +219,7 @@ class Job:
             if len(self.pcm) + len(payload) > MAX_SAMPLES * 2:
                 raise ValueError('التسجيل لازم يكون أقل من خمس دقايق.')
             self.pcm += payload
+            self.paused = False
             self.next_seq += 1
             self.touched = time.monotonic()
             self.condition.notify_all()
@@ -267,6 +269,7 @@ class Job:
             self.condition.notify_all()
 
     def run(self):
+        failures = 0
         while not self.over():
             try:
                 self.session()
@@ -280,10 +283,22 @@ class Job:
                 self.fail(str(failure))
                 return
             logging.info('Gemini dictation: connection lost (%s)', failure.code)
-            if self.connections > RECONNECTS:
+            # A live socket can expire during a long pause. Reopen when more speech arrives
+            # or the user finishes the clip, without spending retries on an idle connection.
+            with self.condition:
+                if self.paused and not self.closed:
+                    while self.paused and not self.closed and not self.over():
+                        remaining = IDLE_EXPIRY - (time.monotonic() - self.touched)
+                        if remaining <= 0:
+                            self.fail(CANCELLED)
+                            return
+                        self.condition.wait(remaining)
+                    continue
+            failures += 1
+            if failures > RECONNECTS:
                 self.fail(NO_CONNECTION)
                 return
-            self.cancelled.wait(.4 * self.connections)
+            self.cancelled.wait(.4 * failures)
 
     def receive(self, socket, timeout):
         """One server message as a dict, or None when none came in time."""

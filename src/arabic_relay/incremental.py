@@ -465,6 +465,17 @@ class Registry:
                 raise ValueError('This recording is no longer active.')
             return self.job
 
+    def keep_paused(self, job_id):
+        """Renew a paused popup's lease without appending or decoding any audio."""
+        job = self.get(job_id)
+        with job.condition:
+            if job.closed or job.cancelled.is_set():
+                raise ValueError('This recording has already finished.')
+            job.touched = time.monotonic()
+            if getattr(job, 'online', False):
+                job.paused = True
+        return {'active': True}
+
     def release(self, job):
         with self.lock:
             if self.job is not job:

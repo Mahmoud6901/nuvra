@@ -105,6 +105,21 @@ class GeminiLiveTests(unittest.TestCase):
         with patch.object(live, 'FINAL_TIMEOUT', .1), self.assertRaisesRegex(ValueError, live.NO_FINAL):
             self.finish(job)
 
+    def test_socket_lost_while_paused_reopens_when_finished(self):
+        first, second = Socket(), Socket(self.final)
+        job, connect = self.job(first, second)
+        job.append(0, self.pcm)
+        self.assertTrue(first.audio_received.wait(2))
+        with job.condition:
+            job.paused = True
+        first.incoming.put(ConnectionError('idle socket closed'))
+        self.assertTrue(first.closed.wait(2))
+        self.assertFalse(second.audio_received.wait(.6))
+        self.assertEqual(self.finish(job), self.final)
+        self.assertEqual(connect.call_count, 2)
+        replay = b''.join(base64.b64decode(frame['data']) for frame in second.audio_frames())
+        self.assertEqual(replay, self.pcm)
+
     def test_cancel_while_waiting_for_final(self):
         socket = Socket()
         job, _ = self.job(socket)

@@ -66,6 +66,18 @@ class StreamRoutes(unittest.TestCase):
     def short_recording(self):
         self.audio = self.recognizer.audio = scripted_audio(9)
 
+    def test_paused_lease_needs_the_active_id_and_adds_no_samples(self):
+        job_id = 'held-' + 'p' * 30
+        self.record(job_id)
+        job = speech.incremental.REGISTRY.get(job_id)
+        samples_before = (len(job.pcm), job.next_seq)
+        job.touched -= 30
+        prior = job.touched
+        self.assertEqual(self.post('/api/stream/hold', {'jobId': 'other'})[0], 400)
+        self.assertEqual(self.post('/api/stream/hold', {'jobId': job_id}), (200, {'active': True}))
+        self.assertGreater(job.touched, prior)
+        self.assertEqual((len(job.pcm), job.next_seq), samples_before)
+
     def test_gemini_selection_routes_audio_without_a_local_model_or_learning_pair(self):
         job = 'gemini-route-' + 'x' * 24
         audio = b'\x01\x00' * 4000

@@ -7,10 +7,13 @@ class RelayPcmCapture extends AudioWorkletProcessor {
     this.frame = new Int16Array(1600);
     this.fill = 0;
     this.stopped = false;
+    this.paused = false;
     this.port.onmessage = event => {
       if (event.data === 'flush') {
         this.send(true);
         this.port.postMessage({type: 'flushed'});
+      } else if (event.data === 'pause' || event.data === 'resume') {
+        this.paused = event.data === 'pause';
       } else if (event.data === 'stop') {
         this.stopped = true;
       }
@@ -27,6 +30,7 @@ class RelayPcmCapture extends AudioWorkletProcessor {
 
   process(inputs) {
     if (this.stopped) return false;
+    if (this.paused) return true;
     const channel = inputs[0] && inputs[0][0];
     if (channel) {
       for (let i = 0; i < channel.length; i++) {

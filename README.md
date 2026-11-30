@@ -53,6 +53,8 @@ For local Arabic translation, install Ollama and download `gemma4:e4b` from **Mo
 
 A small recording pill appears while you speak. Finishing processes the text and pastes it into the original app.
 
+With Whisper, Gemini, or Cohere, click **Pause recording** (Ⅱ) in the pill to take a break. Click **Resume recording** (▶) to continue the same dictation. You can also finish or cancel while paused. Only recorded time counts toward the five-minute limit.
+
 | Action | Windows | macOS |
 | --- | --- | --- |
 | Start or finish recording | **Ctrl + Alt + Space** | **Control + Option + Space** |
