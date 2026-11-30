@@ -1,10 +1,12 @@
 """Native desktop host: WebView2 on Windows and WKWebView on macOS."""
 import ctypes
+from ctypes import wintypes
 import json
 import logging
 import os
 import sys
 import threading
+import time
 import traceback
 import urllib.parse
 import secrets
@@ -478,6 +480,8 @@ def run():
         window = webview.create_window('Nuvra', server.ORIGIN, js_api=DesktopApi(capture),
                              width=900, height=680, min_size=(640, 520),
                              background_color='#08090a', text_select=True)
+        if sys.platform == 'win32':
+            window.events.shown += activate_on_launch
         window.events.closed += capture.stop
         if monitor:
             window.events.loaded += monitor.start
@@ -534,18 +538,19 @@ def single_instance(name=r'Local\ArabicRelay.Window'):
     return True
 
 
-def focus_window(pid):
-    if sys.platform == 'darwin':
-        from .macos import focus_window as focus
-        return focus(pid)
+def main_window_handle(pid):
+    """The dictation pill also has the Nuvra title, but only the main window has a caption."""
     user32 = ctypes.windll.user32
     found = []
 
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd, _):
         owner = ctypes.c_ulong()
         user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+        handle = ctypes.c_void_p(hwnd)
+        caption = 0x00C00000  # WS_CAPTION
+        if (owner.value == pid and user32.IsWindowVisible(handle)
+                and user32.GetWindowLongW(handle, -16) & caption == caption):
             title = ctypes.create_unicode_buffer(64)
             user32.GetWindowTextW(ctypes.c_void_p(hwnd), title, 64)
             if title.value in ('Nuvra', 'Arabic Relay'):
@@ -553,28 +558,54 @@ def focus_window(pid):
                 return False
         return True
     user32.EnumWindows(visit, 0)
-    if not found:
-        return False
-    hwnd = ctypes.c_void_p(found[0])
+    return ctypes.c_void_p(found[0]) if found else None
+
+
+def activate_on_launch(window):
+    """Request focus once, as soon as WinForms shows the primary window."""
+    hwnd = ctypes.c_void_p(window.native.Handle.ToInt64())
+    if not ctypes.windll.user32.IsIconic(hwnd):
+        ctypes.windll.user32.SetForegroundWindow(hwnd)
+
+
+def activate_window(hwnd):
+    user32 = ctypes.windll.user32
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    user32.SetForegroundWindow(hwnd)
-    return True
+    return bool(user32.SetForegroundWindow(hwnd))
 
 
-def focus_existing():
-    """A second launch brings the first window forward; a half-written instance file just means "not yet"."""
-    try:
-        pid = json.loads((paths.DATA / 'instance.json').read_text(encoding='utf-8'))['pid']
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-    return type(pid) is int and focus_window(pid)
+def focus_window(pid):
+    if sys.platform == 'darwin':
+        from .macos import focus_window as focus
+        return focus(pid)
+    hwnd = main_window_handle(pid)
+    return bool(hwnd) and activate_window(hwnd)
+
+
+def focus_existing(wait_seconds=0):
+    """A launch can reach the mutex before the primary has written its PID or shown its window."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            pid = json.loads((paths.DATA / 'instance.json').read_text(encoding='utf-8'))['pid']
+        except (OSError, ValueError, KeyError, TypeError):
+            pid = None
+        if type(pid) is int:
+            if sys.platform == 'darwin':
+                return focus_window(pid)
+            hwnd = main_window_handle(pid)
+            if hwnd:
+                return activate_window(hwnd)
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(.1)
 
 
 def main():
     diagnostics.start_logging()
     if not single_instance(instance_name()):
-        focus_existing()
+        focus_existing(wait_seconds=5 if sys.platform == 'win32' else 0)
         return
     try:
         run()

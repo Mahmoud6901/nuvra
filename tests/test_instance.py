@@ -1,11 +1,13 @@
 """One window per user, focus on a second launch, and a free port when the preferred one is busy."""
 import json
+import ctypes
 from pathlib import Path
 import socket
+import sys
 import tempfile
 import unittest
 import uuid
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from arabic_relay import desktop, paths, server
 
 
@@ -73,6 +75,46 @@ class Instance(unittest.TestCase):
         for text in ('{bad json', '{"pid": "x"}', json.dumps({'pid': 4_000_000_000, 'port': 8791}), '[]'):
             target.write_text(text, encoding='utf-8')
             self.assertFalse(desktop.focus_existing(), text)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows taskbar activation')
+    def test_relaunch_waits_for_the_main_window_then_requests_activation_once(self):
+        (paths.DATA / 'instance.json').write_text('{"pid": 1234}', encoding='utf-8')
+        with patch.object(desktop, 'main_window_handle', side_effect=[None, 22]) as find, \
+                patch.object(desktop, 'activate_window', return_value=False) as activate, \
+                patch.object(desktop.time, 'sleep') as sleep:
+            self.assertFalse(desktop.focus_existing(wait_seconds=5))
+        self.assertEqual(find.call_count, 2)
+        sleep.assert_called_once()
+        activate.assert_called_once_with(22)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows taskbar activation')
+    def test_main_window_skips_same_title_recording_pill(self):
+        user = MagicMock()
+        def enumerate_windows(visit, param):
+            for handle in (11, 22):
+                if not visit(handle, param):
+                    break
+        def set_pid(handle, output):
+            output._obj.value = 1234
+        def set_title(handle, buffer, size):
+            buffer.value = 'Nuvra'
+        user.EnumWindows.side_effect = enumerate_windows
+        user.GetWindowThreadProcessId.side_effect = set_pid
+        user.GetWindowTextW.side_effect = set_title
+        user.GetWindowLongW.side_effect = lambda handle, index: 0 if handle.value == 11 else 0x00C00000
+        with patch.object(ctypes.windll, 'user32', user):
+            self.assertEqual(desktop.main_window_handle(1234).value, 22)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows taskbar activation')
+    def test_shown_window_uses_its_own_handle_and_respects_minimization(self):
+        window = MagicMock()
+        window.native.Handle.ToInt64.return_value = 22
+        with patch.object(ctypes.windll, 'user32') as user:
+            user.IsIconic.side_effect = [False, True]
+            desktop.activate_on_launch(window)
+            desktop.activate_on_launch(window)
+        user.SetForegroundWindow.assert_called_once()
+        self.assertEqual(user.SetForegroundWindow.call_args.args[0].value, 22)
 
     def test_a_separate_data_folder_is_a_separate_instance(self):
         with patch.dict('os.environ', {}, clear=False) as env:
