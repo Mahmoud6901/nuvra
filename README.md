@@ -45,6 +45,8 @@ Saved service credentials are encrypted with a key stored in your macOS login Ke
 | **Translate Arabic only** | Translates Arabic phrases while preserving the surrounding English wording. |
 | **Structured prompt** | Turns mixed Arabic and English speech into organized English instructions for an AI assistant. |
 
+Structured prompt keeps references such as “the second option” so the receiving assistant can use its conversation or project context. For routine choices it encourages reasonable defaults. Instructions such as “ask me first” and “give me a plan only” carry through to the English prompt.
+
 For example, you could say “راجع صفحة الـ login وحسّن الـ error messages” and receive “Review the login page and improve the error messages.”
 
 For local Arabic translation, install Ollama and download `gemma4:e4b` from **Models**. If the local translator is unavailable or cannot produce a usable answer, Nuvra uses your selected Codex or Claude Code provider.
