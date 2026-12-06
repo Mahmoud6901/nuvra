@@ -80,7 +80,7 @@ def strip_trailing_phrase(text, phrase):
 
 
 class WindowsSpeechBackend:
-    """In-process Windows System.Speech recognizer with a strict command grammar plus background dictation."""
+    """In-process Windows System.Speech recognizer with exact and trailing command grammars."""
 
     def __init__(self, phrases, on_phrase, on_error):
         self.phrases = [p for p in phrases if isinstance(p, str) and p.strip()]
@@ -88,6 +88,8 @@ class WindowsSpeechBackend:
         self.on_error = on_error
         self.engine = None
         self._handler = None
+        self._completed_handler = None
+        self._stopping = False
 
     def _select_recognizer(self, SpeechRecognitionEngine):
         installed = list(SpeechRecognitionEngine.InstalledRecognizers())
@@ -111,12 +113,12 @@ class WindowsSpeechBackend:
         clr.AddReference(SYSTEM_SPEECH_ASSEMBLY)
         from System.Speech.Recognition import (
             Choices,
-            DictationGrammar,
             Grammar,
             GrammarBuilder,
             RecognizeMode,
             SpeechRecognitionEngine,
         )
+        self._stopping = False
         info = self._select_recognizer(SpeechRecognitionEngine)
         engine = SpeechRecognitionEngine(info)
         try:
@@ -127,10 +129,16 @@ class WindowsSpeechBackend:
             command_grammar.Name = 'nuvra-commands'
             command_grammar.Priority = 1
             engine.LoadGrammar(command_grammar)
-            background = DictationGrammar()
-            background.Name = 'background'
-            background.Priority = 0
-            engine.LoadGrammar(background)
+
+            trailing_builder = GrammarBuilder()
+            trailing_builder.Culture = info.Culture
+            trailing_builder.AppendWildcard()
+            trailing_builder.Append(Choices(*self.phrases))
+            trailing_grammar = Grammar(trailing_builder)
+            trailing_grammar.Name = 'nuvra-commands'
+            trailing_grammar.Priority = 0
+            engine.LoadGrammar(trailing_grammar)
+
             try:
                 engine.SetInputToDefaultAudioDevice()
             except Exception as error:
@@ -146,8 +154,20 @@ class WindowsSpeechBackend:
                 except Exception:
                     logging.debug('Voice command recognition handler failed', exc_info=True)
 
+            def completed(_sender, args):
+                if self._stopping:
+                    return
+                error = getattr(args, 'Error', None)
+                ended = bool(getattr(args, 'InputStreamEnded', False))
+                cancelled = bool(getattr(args, 'Cancelled', False))
+                if error is not None or ended or not cancelled:
+                    logging.warning('Windows speech recognizer ended unexpectedly (error=%s, ended=%s)', error, ended)
+                    self.on_error('الأوامر الصوتية وقفت بسبب خطأ. جرّب تقفلها وتشغّلها تاني.')
+
             self._handler = recognized
+            self._completed_handler = completed
             engine.SpeechRecognized += recognized
+            engine.RecognizeCompleted += completed
             engine.RecognizeAsync(RecognizeMode.Multiple)
             self.engine = engine
         except VoiceTriggerError:
@@ -158,6 +178,7 @@ class WindowsSpeechBackend:
             raise VoiceTriggerError('الأوامر الصوتية وقفت بسبب خطأ. جرّب تقفلها وتشغّلها تاني.') from error
 
     def stop(self):
+        self._stopping = True
         engine = self.engine
         self.engine = None
         if engine is None:
@@ -167,7 +188,13 @@ class WindowsSpeechBackend:
                 engine.SpeechRecognized -= self._handler
         except Exception:
             pass
+        try:
+            if self._completed_handler is not None:
+                engine.RecognizeCompleted -= self._completed_handler
+        except Exception:
+            pass
         self._handler = None
+        self._completed_handler = None
         try:
             engine.RecognizeAsyncCancel()
         except Exception:
@@ -356,6 +383,7 @@ class VoiceTriggerMonitor:
         self.state = 'off'
         self.error = None
         self._next_retry = 0.0
+        self._needs_restart = False
 
     def start(self):
         if self.thread is None and not self.stopped.is_set():
@@ -407,6 +435,7 @@ class VoiceTriggerMonitor:
             if action is None:
                 return False
             self.last_trigger = now
+        logging.info('Voice trigger matched (%s, confidence %.2f)', action, float(confidence or 0.0))
         if action == 'open':
             threading.Thread(target=self.on_open, name='voice-trigger-open', daemon=True).start()
         elif action == 'stop':
@@ -415,6 +444,7 @@ class VoiceTriggerMonitor:
         return True
 
     def _handle_error(self, message):
+        self._needs_restart = True
         self._set_state('error', message)
         self._next_retry = self.clock() + RETRY_BACKOFF_SECONDS
         self.wakeup.set()
@@ -422,22 +452,29 @@ class VoiceTriggerMonitor:
     def step(self):
         if self.stopped.is_set():
             self._stop_backend()
+            self._needs_restart = False
             self._set_state('off', None)
             return
         settings = self.get_settings()
         if not settings.get('enabled'):
             self._stop_backend()
+            self._needs_restart = False
             self._set_state('off', None)
             return
         if self.is_busy():
             self._stop_backend()
+            self._needs_restart = False
             self._set_state('paused', None)
             return
         phrases = tuple(p for p in (settings.get('startPhrase', ''), settings.get('stopPhrase', '')) if p)
         if not phrases:
             self._stop_backend()
+            self._needs_restart = False
             self._set_state('off', None)
             return
+        if self._needs_restart:
+            self._stop_backend()
+            self._needs_restart = False
         if self.backend is not None and self.active_phrases == phrases:
             self._set_state('listening', None)
             return

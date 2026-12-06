@@ -204,10 +204,21 @@ class VoiceTriggerLogic(unittest.TestCase):
         self.assertEqual(len(backends), 2)
         self.assertEqual(backends[1].phrases, ('Open Nuvra', 'Send Nuvra'))
 
+        # Unexpected runtime error tears down the dead backend and restarts after backoff.
+        backends[1].on_error('Audio reset')
+        self.assertEqual(monitor.status()['state'], 'error')
+        monitor.step()  # within retry backoff: stops dead backend, stays in error
+        self.assertTrue(backends[1].stopped)
+        self.assertEqual(len(backends), 2)
+        now[0] += voice_trigger.RETRY_BACKOFF_SECONDS + 1.0
+        monitor.step()  # after backoff: starts fresh backend
+        self.assertEqual(len(backends), 3)
+        self.assertEqual(monitor.status()['state'], 'listening')
+
         # Disable releases backend.
         state['enabled'] = False
         monitor.step()
-        self.assertTrue(backends[1].stopped)
+        self.assertTrue(backends[2].stopped)
         self.assertEqual(monitor.status()['state'], 'off')
 
 
