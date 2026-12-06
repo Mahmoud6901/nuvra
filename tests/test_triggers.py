@@ -387,6 +387,23 @@ class QuickCaptureAndRoutes(unittest.TestCase):
                     httpd.shutdown()
                     httpd.server_close()
 
+    def test_available_handles_loaded_modules_without_spec(self):
+        """pythonnet sets sys.modules['clr'].__spec__ = None once pywebview loads it."""
+        import sys
+        import types
+        synthetic_clr = types.ModuleType('clr')
+        synthetic_clr.__spec__ = None
+        with patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, {'clr': synthetic_clr}):
+            self.assertTrue(voice_trigger.available())
+        with patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, {'clr': None}):
+            self.assertFalse(voice_trigger.available())
+        synthetic_mp = types.ModuleType('mediapipe')
+        synthetic_mp.__spec__ = None
+        synthetic_cv2 = types.ModuleType('cv2')
+        synthetic_cv2.__spec__ = None
+        with patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, {'mediapipe': synthetic_mp, 'cv2': synthetic_cv2}):
+            self.assertTrue(gesture_trigger.available())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -19,12 +19,21 @@ class GestureTriggerError(RuntimeError):
     """User-facing error from the camera or gesture recognizer backend."""
 
 
+def _module_available(name):
+    """True when `name` is already imported or discoverable, even if `__spec__` is None."""
+    if name in sys.modules:
+        return sys.modules[name] is not None
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ValueError, ImportError):
+        return False
+
+
 def available():
     """True when MediaPipe and OpenCV are installed on this platform. Never opens the camera."""
     if sys.platform not in ('win32', 'darwin'):
         return False
-    return (importlib.util.find_spec('mediapipe') is not None
-            and importlib.util.find_spec('cv2') is not None)
+    return _module_available('mediapipe') and _module_available('cv2')
 
 
 class GestureHoldState:

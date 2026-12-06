@@ -20,13 +20,22 @@ class VoiceTriggerError(RuntimeError):
     """User-facing error from an OS speech backend."""
 
 
+def _module_available(name):
+    """True when `name` is already imported or discoverable, even if `__spec__` is None (e.g., pythonnet `clr`)."""
+    if name in sys.modules:
+        return sys.modules[name] is not None
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ValueError, ImportError):
+        return False
+
+
 def available():
     """True when the OS speech framework bindings are present on this platform. Never opens the mic."""
     if sys.platform == 'win32':
-        return importlib.util.find_spec('clr') is not None
+        return _module_available('clr')
     if sys.platform == 'darwin':
-        return (importlib.util.find_spec('Speech') is not None
-                and importlib.util.find_spec('AVFoundation') is not None)
+        return _module_available('Speech') and _module_available('AVFoundation')
     return False
 
 
