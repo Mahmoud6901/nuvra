@@ -22,6 +22,10 @@ def configure_webview():
     info = NSBundle.mainBundle().infoDictionary()
     if not info.get('NSMicrophoneUsageDescription'):
         info['NSMicrophoneUsageDescription'] = 'Nuvra records your voice to prepare and paste dictated text.'
+    if not info.get('NSCameraUsageDescription'):
+        info['NSCameraUsageDescription'] = 'Nuvra uses your camera locally to detect hand gestures that open or finish dictation.'
+    if not info.get('NSSpeechRecognitionUsageDescription'):
+        info['NSSpeechRecognitionUsageDescription'] = 'Nuvra uses on-device speech recognition to listen for your voice trigger phrases.'
 
 
 def attribute(element, name):

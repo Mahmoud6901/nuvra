@@ -9,8 +9,9 @@ a = Analysis(
     [os.path.join(SPECPATH, 'launch.py')],
     pathex=[os.path.join(ROOT, 'src')],
     datas=collect_data_files('arabic_relay', includes=['index.html', 'fonts/*', 'assets/*', 'relay-claude-hook.ps1'])
-          + collect_data_files('faster_whisper'),
-    binaries=collect_dynamic_libs('ctranslate2'),
+          + collect_data_files('faster_whisper')
+          + collect_data_files('mediapipe'),
+    binaries=collect_dynamic_libs('ctranslate2') + collect_dynamic_libs('mediapipe'),
 )
 pyz = PYZ(a.pure)
 exe = EXE(

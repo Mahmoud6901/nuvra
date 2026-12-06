@@ -1,0 +1,392 @@
+"""Unit and integration tests for voice command and hand gesture triggers. Never opens real mic or webcam."""
+import http.client
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import MagicMock, patch
+
+from arabic_relay import desktop, gesture_trigger, paths, server, triggers, voice_trigger
+
+
+class TriggerSettings(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        patcher = patch.object(paths, 'DATA', Path(self.temp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_defaults_are_off_and_valid(self):
+        self.assertEqual(triggers.voice_settings(), {
+            'enabled': False,
+            'startPhrase': triggers.DEFAULT_VOICE_START,
+            'stopPhrase': triggers.DEFAULT_VOICE_STOP,
+        })
+        self.assertEqual(triggers.gesture_settings(), {
+            'enabled': False,
+            'startGesture': triggers.DEFAULT_GESTURE_START,
+            'stopGesture': triggers.DEFAULT_GESTURE_STOP,
+        })
+
+    def test_voice_settings_validation_and_persistence(self):
+        controller = MagicMock()
+        triggers.register_controller(controller)
+        self.addCleanup(triggers.unregister_controller, controller)
+
+        triggers.set_voice_settings(enabled=True, start_phrase='  يا نوفرا  ', stop_phrase='ابعت يا نوفرا')
+        self.assertEqual(triggers.voice_settings(), {
+            'enabled': True,
+            'startPhrase': 'يا نوفرا',
+            'stopPhrase': 'ابعت يا نوفرا',
+        })
+        controller.reconfigure.assert_called_with('voice')
+
+        # Empty stop phrase is allowed (disables voice stop).
+        triggers.set_voice_settings(stop_phrase='')
+        self.assertEqual(triggers.voice_settings()['stopPhrase'], '')
+
+        for kwargs in (
+            {},
+            {'enabled': 'yes'},
+            {'start_phrase': ''},
+            {'start_phrase': 'a'},
+            {'start_phrase': 'x' * 61},
+            {'stop_phrase': 'a'},
+            {'start_phrase': 'Hey Nuvra', 'stop_phrase': 'hey nuvra!'},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                triggers.set_voice_settings(**kwargs)
+
+    def test_gesture_settings_validation_and_persistence(self):
+        controller = MagicMock()
+        triggers.register_controller(controller)
+        self.addCleanup(triggers.unregister_controller, controller)
+
+        triggers.set_gesture_settings(enabled=True, start_gesture='Open_Palm', stop_gesture='Thumb_Down')
+        self.assertEqual(triggers.gesture_settings(), {
+            'enabled': True,
+            'startGesture': 'Open_Palm',
+            'stopGesture': 'Thumb_Down',
+        })
+        controller.reconfigure.assert_called_with('gesture')
+
+        triggers.set_gesture_settings(stop_gesture='none')
+        self.assertEqual(triggers.gesture_settings()['stopGesture'], 'none')
+
+        for kwargs in (
+            {},
+            {'enabled': 1},
+            {'start_gesture': 'Unknown'},
+            {'stop_gesture': 'Unknown'},
+            {'start_gesture': 'Victory', 'stop_gesture': 'Victory'},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                triggers.set_gesture_settings(**kwargs)
+
+    def test_gesture_model_download_job_checks_name_and_notifies_controller(self):
+        job = triggers.GestureModelJob()
+        with self.assertRaises(ValueError):
+            job.start('wrong')
+        controller = MagicMock()
+        triggers.register_controller(controller)
+        self.addCleanup(triggers.unregister_controller, controller)
+
+        def fake_fetch(_url, dest, _sha, size, report):
+            report('gesture', size // 2, size)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b'x' * size)
+            report('gesture', size, size)
+
+        with patch.object(triggers.models, 'free_bytes', return_value=10**9), \
+                patch.object(triggers.models, 'fetch', side_effect=fake_fetch):
+            job.start('gesture_recognizer')
+            job.thread.join(timeout=5)
+        self.assertEqual(job.progress()['state'], 'done')
+        self.assertIsNotNone(triggers.gesture_model_path())
+        controller.reconfigure.assert_called_with('gesture')
+
+
+class VoiceTriggerLogic(unittest.TestCase):
+    def test_phrase_matching_arabic_and_english(self):
+        self.assertEqual(voice_trigger.match_phrase('Hey Nuvra!', 'Hey Nuvra', 'Send Nuvra', pill_open=False, confidence=0.9), 'open')
+        self.assertIsNone(voice_trigger.match_phrase('Hey Nuvra', 'Hey Nuvra', 'Send Nuvra', pill_open=False, confidence=0.4))
+        self.assertIsNone(voice_trigger.match_phrase('Hey Nuvra', 'Hey Nuvra', 'Send Nuvra', pill_open=True, confidence=0.95))
+        self.assertEqual(voice_trigger.match_phrase('please fix this send nuvra', 'Hey Nuvra', 'Send Nuvra', pill_open=True, confidence=0.85), 'stop')
+        self.assertIsNone(voice_trigger.match_phrase('send nuvra', 'Hey Nuvra', '', pill_open=True, confidence=0.95))
+        self.assertEqual(voice_trigger.match_phrase('يَا نُوفْرَا', 'يا نوفرا', 'خلاص نوفرا', pill_open=False, confidence=0.9), 'open')
+        self.assertEqual(voice_trigger.match_phrase('ابعت كلامي خلاص نوفرا', 'يا نوفرا', 'خلاص نوفرا', pill_open=True, confidence=0.9), 'stop')
+
+    def test_strip_trailing_phrase(self):
+        self.assertEqual(voice_trigger.strip_trailing_phrase('Fix the login bug. Send Nuvra!', 'Send Nuvra'), 'Fix the login bug')
+        self.assertEqual(voice_trigger.strip_trailing_phrase('Send Nuvra is the phrase', 'Send Nuvra'), 'Send Nuvra is the phrase')
+        self.assertEqual(voice_trigger.strip_trailing_phrase('صلّح المشكلة، خلاص نوفرا', 'خلاص نوفرا'), 'صلّح المشكلة')
+
+    def test_monitor_lifecycle_pause_reload_and_cooldown(self):
+        now = [100.0]
+        state = {'enabled': False, 'startPhrase': 'Hey Nuvra', 'stopPhrase': 'Send Nuvra'}
+        pill_open = [False]
+        busy = [False]
+        opened, stopped = [], []
+        open_event, stop_event = threading.Event(), threading.Event()
+        backends = []
+
+        class FakeBackend:
+            def __init__(self, phrases, on_phrase, on_error):
+                self.phrases = phrases
+                self.on_phrase = on_phrase
+                self.on_error = on_error
+                self.started = False
+                self.stopped = False
+                backends.append(self)
+
+            def start(self):
+                self.started = True
+
+            def stop(self):
+                self.stopped = True
+
+        monitor = voice_trigger.VoiceTriggerMonitor(
+            lambda: dict(state),
+            lambda: pill_open[0],
+            lambda: busy[0],
+            lambda: (opened.append(now[0]), open_event.set()),
+            lambda phrase: (stopped.append(phrase), stop_event.set()),
+            backend_factory=FakeBackend,
+            cooldown=2.0,
+            clock=lambda: now[0],
+        )
+
+        # Off: never starts backend.
+        monitor.step()
+        self.assertEqual(len(backends), 0)
+        self.assertEqual(monitor.status()['state'], 'off')
+
+        # Enable: starts backend with both phrases.
+        state['enabled'] = True
+        monitor.step()
+        self.assertEqual(len(backends), 1)
+        self.assertTrue(backends[0].started)
+        self.assertEqual(backends[0].phrases, ('Hey Nuvra', 'Send Nuvra'))
+        self.assertEqual(monitor.status()['state'], 'listening')
+
+        # Trigger open, then verify cooldown blocks immediate repeat.
+        self.assertTrue(backends[0].on_phrase('Hey Nuvra', 0.9))
+        self.assertTrue(open_event.wait(2))
+        self.assertEqual(len(opened), 1)
+        now[0] = 101.0
+        self.assertFalse(backends[0].on_phrase('Hey Nuvra', 0.9))
+
+        # Pill opens: after cooldown, stop phrase triggers stop with phrase.
+        pill_open[0] = True
+        now[0] = 103.0
+        self.assertTrue(backends[0].on_phrase('Send Nuvra', 0.92))
+        self.assertTrue(stop_event.wait(2))
+        self.assertEqual(stopped, ['Send Nuvra'])
+
+        # Meeting active pauses and stops backend.
+        busy[0] = True
+        monitor.step()
+        self.assertTrue(backends[0].stopped)
+        self.assertEqual(monitor.status()['state'], 'paused')
+
+        # Meeting ends + phrase changed: restarts backend with new phrases.
+        busy[0] = False
+        state['startPhrase'] = 'Open Nuvra'
+        monitor.step()
+        self.assertEqual(len(backends), 2)
+        self.assertEqual(backends[1].phrases, ('Open Nuvra', 'Send Nuvra'))
+
+        # Disable releases backend.
+        state['enabled'] = False
+        monitor.step()
+        self.assertTrue(backends[1].stopped)
+        self.assertEqual(monitor.status()['state'], 'off')
+
+
+class GestureTriggerLogic(unittest.TestCase):
+    def test_hold_threshold_grace_separate_stop_and_cooldown(self):
+        hold = gesture_trigger.GestureHoldState(hold_seconds=0.4, grace_seconds=0.15, min_confidence=0.75, cooldown_seconds=2.0)
+
+        # Too low confidence never triggers.
+        self.assertIsNone(hold.evaluate([('Victory', 0.5)], 'Victory', 'Closed_Fist', False, 10.0))
+        self.assertIsNone(hold.evaluate([('Victory', 0.5)], 'Victory', 'Closed_Fist', False, 10.6))
+
+        # Sustained hold with brief single-frame flicker triggers open.
+        self.assertIsNone(hold.evaluate([('Victory', 0.9)], 'Victory', 'Closed_Fist', False, 11.0))
+        self.assertIsNone(hold.evaluate([], 'Victory', 'Closed_Fist', False, 11.1))  # within 0.15s grace
+        self.assertIsNone(hold.evaluate([('Victory', 0.9)], 'Victory', 'Closed_Fist', False, 11.3))
+        self.assertEqual(hold.evaluate([('Victory', 0.9)], 'Victory', 'Closed_Fist', False, 11.45), 'open')
+
+        # Cooldown blocks immediate re-trigger.
+        self.assertIsNone(hold.evaluate([('Closed_Fist', 0.95)], 'Victory', 'Closed_Fist', True, 12.0))
+        self.assertIsNone(hold.evaluate([('Closed_Fist', 0.95)], 'Victory', 'Closed_Fist', True, 12.6))
+
+        # After cooldown, separate stop gesture triggers stop while pill is open.
+        self.assertIsNone(hold.evaluate([('Victory', 0.95)], 'Victory', 'Closed_Fist', True, 14.0))
+        self.assertIsNone(hold.evaluate([('Closed_Fist', 0.92)], 'Victory', 'Closed_Fist', True, 14.0))
+        self.assertEqual(hold.evaluate([('Closed_Fist', 0.92)], 'Victory', 'Closed_Fist', True, 14.45), 'stop')
+
+        # 'none' stop gesture disables stopping by gesture.
+        self.assertIsNone(hold.evaluate([('Closed_Fist', 0.95)], 'Victory', 'none', True, 18.0))
+        self.assertIsNone(hold.evaluate([('Closed_Fist', 0.95)], 'Victory', 'none', True, 18.6))
+
+    def test_monitor_adaptive_fps_needs_model_and_clean_release(self):
+        now = [50.0]
+        state = {'enabled': True, 'startGesture': 'Victory', 'stopGesture': 'Closed_Fist'}
+        model_path = [None]
+        pill_open = [False]
+        opened, stopped = [], []
+        open_event, stop_event = threading.Event(), threading.Event()
+        frames = [True, True, True, True, True]
+        results = [
+            (False, []),
+            (True, [('Victory', 0.9)]),
+            (True, [('Victory', 0.9)]),
+            (True, [('Closed_Fist', 0.9)]),
+            (True, [('Closed_Fist', 0.9)]),
+        ]
+        cameras, recognizers = [], []
+
+        class FakeCamera:
+            def __init__(self):
+                self.opened = False
+                self.closed = False
+                cameras.append(self)
+
+            def open(self):
+                self.opened = True
+
+            def read_rgb(self):
+                return frames.pop(0) if frames else None
+
+            def close(self):
+                self.closed = True
+
+        class FakeRecognizer:
+            def __init__(self, path):
+                self.path = path
+                self.closed = False
+                recognizers.append(self)
+
+            def open(self):
+                pass
+
+            def recognize(self, _frame):
+                return results.pop(0)
+
+            def close(self):
+                self.closed = True
+
+        monitor = gesture_trigger.GestureTriggerMonitor(
+            lambda: dict(state),
+            lambda: model_path[0],
+            lambda: pill_open[0],
+            lambda: (opened.append(now[0]), open_event.set()),
+            lambda: (stopped.append(now[0]), stop_event.set()),
+            camera_factory=FakeCamera,
+            recognizer_factory=FakeRecognizer,
+            hold_state=gesture_trigger.GestureHoldState(hold_seconds=0.4, cooldown_seconds=2.0),
+            clock=lambda: now[0],
+        )
+
+        # Missing model never opens camera.
+        monitor.step()
+        self.assertEqual(len(cameras), 0)
+        self.assertEqual(monitor.status()['state'], 'needs_model')
+
+        # Model ready: opens camera; no hand -> IDLE_INTERVAL.
+        model_path[0] = Path('gesture_recognizer.task')
+        self.assertEqual(monitor.step(), gesture_trigger.IDLE_INTERVAL)
+        self.assertEqual(len(cameras), 1)
+        self.assertEqual(monitor.status()['state'], 'watching')
+
+        # Hand present -> ACTIVE_INTERVAL, then sustained hold triggers open.
+        now[0] = 51.0
+        self.assertEqual(monitor.step(), gesture_trigger.ACTIVE_INTERVAL)
+        now[0] = 51.5
+        self.assertEqual(monitor.step(), gesture_trigger.ACTIVE_INTERVAL)
+        self.assertTrue(open_event.wait(2))
+        self.assertEqual(len(opened), 1)
+
+        # Pill open -> Closed_Fist triggers stop.
+        pill_open[0] = True
+        now[0] = 55.0
+        monitor.step()
+        now[0] = 55.5
+        monitor.step()
+        self.assertTrue(stop_event.wait(2))
+        self.assertEqual(len(stopped), 1)
+
+        # Disabling immediately releases camera and recognizer.
+        state['enabled'] = False
+        monitor.step()
+        self.assertTrue(cameras[0].closed)
+        self.assertTrue(recognizers[0].closed)
+        self.assertEqual(monitor.status()['state'], 'off')
+
+
+class QuickCaptureAndRoutes(unittest.TestCase):
+    def test_quick_capture_open_is_idempotent_and_finish_active_passes_phrase(self):
+        capture = desktop.QuickCapture()
+        fake_window = MagicMock()
+        fake_screen = MagicMock(x=0, y=0, width=1920, height=1080)
+        with patch.object(desktop.webview, 'screens', [fake_screen]), \
+                patch.object(desktop.webview, 'create_window', return_value=fake_window) as create, \
+                patch.object(desktop, 'see_through'), patch.object(desktop, 'leave_keyboard_alone'), \
+                patch.object(capture.paster, 'capture', return_value=None):
+            capture.open()
+            capture.open()  # already open: must not toggle or create a second window
+        create.assert_called_once()
+        self.assertTrue(capture.is_open)
+        capture.ready = True
+        capture.finish_active('Send Nuvra')
+        fake_window.evaluate_js.assert_called_with('void window.relayQuickFinish("Send Nuvra")')
+        capture.finish_active()
+        fake_window.evaluate_js.assert_called_with('void window.relayQuickFinish()')
+
+    def test_trigger_routes_enforce_csrf_and_round_trip(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(paths, 'DATA', Path(temp)):
+            httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+            port = httpd.server_address[1]
+            with patch.object(server, 'ORIGIN', f'http://127.0.0.1:{port}'):
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                try:
+                    def call(method, path, body=None, token=server.CSRF):
+                        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+                        try:
+                            headers = {'Origin': server.ORIGIN, 'X-Relay-Token': token, 'Content-Type': 'application/json'}
+                            conn.request(method, path, body=json.dumps(body).encode() if body is not None else None, headers=headers)
+                            resp = conn.getresponse()
+                            return resp.status, json.loads(resp.read())
+                        finally:
+                            conn.close()
+
+                    code, initial = call('GET', '/api/triggers')
+                    self.assertEqual(code, 200)
+                    self.assertFalse(initial['voice']['enabled'])
+                    self.assertFalse(initial['gesture']['enabled'])
+
+                    code, _ = call('POST', '/api/triggers/voice', {'enabled': True}, token='bad')
+                    self.assertEqual(code, 403)
+
+                    code, updated = call('POST', '/api/triggers/voice', {'enabled': True, 'startPhrase': 'Hey Nuvra', 'stopPhrase': 'Done Nuvra'})
+                    self.assertEqual(code, 200)
+                    self.assertTrue(updated['voice']['enabled'])
+                    self.assertEqual(updated['voice']['stopPhrase'], 'Done Nuvra')
+
+                    code, updated = call('POST', '/api/triggers/gesture', {'enabled': True, 'startGesture': 'Open_Palm', 'stopGesture': 'Closed_Fist'})
+                    self.assertEqual(code, 200)
+                    self.assertTrue(updated['gesture']['enabled'])
+                    self.assertEqual(updated['gesture']['startGesture'], 'Open_Palm')
+
+                    code, _ = call('POST', '/api/triggers/gesture/download', {})
+                    self.assertEqual(code, 400)
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+
+
+if __name__ == '__main__':
+    unittest.main()

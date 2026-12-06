@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__, aliases, direct_sessions, diagnostics, firstrun, history, locate, paths, speech, speech_learning, store, t3, translate, translators, updates
 from . import inline, local_translator, meetings
-from . import meeting_prompt
+from . import meeting_prompt, triggers
 
 ROOT = paths.ROOT
 PORT = int(os.environ.get('ARABIC_RELAY_PORT', '8788'))
@@ -120,6 +120,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(speech_learning.last())
             if path.path == '/api/meetings':
                 return self.respond({**meetings.status(), 'promptsEnabled': meeting_prompt.enabled()})
+            if path.path == '/api/triggers':
+                return self.respond(triggers.status())
+            if path.path == '/api/triggers/gesture/progress':
+                return self.respond(triggers.DOWNLOAD_JOB.progress())
             if path.path == '/api/history':
                 return self.respond(history.entries())
             if path.path == '/api/translators':
@@ -274,6 +278,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(meetings.stop())
             if self.path == '/api/meetings/prompts':
                 return self.respond(meeting_prompt.set_enabled(body.get('enabled')))
+            if self.path == '/api/triggers/voice':
+                return self.respond(triggers.set_voice_settings(body.get('enabled'), body.get('startPhrase'), body.get('stopPhrase')))
+            if self.path == '/api/triggers/gesture':
+                return self.respond(triggers.set_gesture_settings(body.get('enabled'), body.get('startGesture'), body.get('stopGesture')))
+            if self.path == '/api/triggers/gesture/download':
+                return self.respond(triggers.DOWNLOAD_JOB.start(body.get('model')))
+            if self.path == '/api/triggers/gesture/cancel':
+                return self.respond(triggers.DOWNLOAD_JOB.cancel())
             if self.path == '/api/history/delete':
                 return self.respond(history.delete(body.get('id')))
             if self.path == '/api/history/clear':

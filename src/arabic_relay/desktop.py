@@ -18,7 +18,7 @@ os.environ['ARABIC_RELAY_NATIVE'] = '1'
 
 import webview
 
-from . import diagnostics, server, locate, meeting_prompt, meetings, paths, speech, store, t3, updates, paste, history, inline
+from . import diagnostics, gesture_trigger, server, locate, meeting_prompt, meetings, paths, speech, store, t3, triggers, updates, paste, history, inline, voice_trigger
 from .hotkey import RecordingHotkey, CaptureHotkeys
 
 if sys.platform == 'darwin':
@@ -158,6 +158,50 @@ def make_meeting_monitor():
     return monitor
 
 
+def make_trigger_controller(capture):
+    return TriggerController(capture)
+
+
+class TriggerController:
+    """Owns the optional hands-free voice command and hand gesture monitors for QuickCapture."""
+
+    def __init__(self, capture):
+        self.capture = capture
+        self.voice = voice_trigger.VoiceTriggerMonitor(
+            triggers.voice_settings,
+            lambda: capture.is_open,
+            meetings.active,
+            capture.open,
+            lambda phrase='': capture.finish_active(phrase),
+        )
+        self.gesture = gesture_trigger.GestureTriggerMonitor(
+            triggers.gesture_settings,
+            triggers.gesture_model_path,
+            lambda: capture.is_open,
+            capture.open,
+            capture.finish_active,
+        )
+
+    def start(self):
+        triggers.register_controller(self)
+        self.voice.start()
+        self.gesture.start()
+
+    def reconfigure(self, kind=None):
+        if kind in (None, 'voice'):
+            self.voice.reconfigure()
+        if kind in (None, 'gesture'):
+            self.gesture.reconfigure()
+
+    def status(self):
+        return {'voice': self.voice.status(), 'gesture': self.gesture.status()}
+
+    def stop(self):
+        triggers.unregister_controller(self)
+        self.voice.stop()
+        self.gesture.stop()
+
+
 class QuickCapture:
     """The recording pill: a small temporary window that exists from the shortcut until the words are delivered."""
     def __init__(self, choice='ctrl-alt-space'):
@@ -175,6 +219,50 @@ class QuickCapture:
         self.hotkey = RecordingHotkey(self.toggle, choice)
         self.capture_keys = None
 
+    @property
+    def is_open(self):
+        return self.window is not None
+
+    def _open_locked(self):
+        self.ready = False
+        self.allow_close = False
+        screens = webview.screens
+        screen = next((s for s in screens if s.x == 0 and s.y == 0), screens[0])
+        # WinForms reports physical bounds; create_window takes DPI-scaled units.
+        scale = 1 if sys.platform == 'darwin' else ctypes.windll.user32.GetDpiForSystem() / 96
+        screen_width, screen_height = int(screen.width / scale), int(screen.height / scale)
+        self.screen_bounds = (int(screen.x / scale), int(screen.y / scale), screen_width, screen_height)
+        self.stage = 'live'
+        width, height = PILL[self.stage]
+        width = min(width, screen_width - 40)
+        self.window = webview.create_window(
+            'Nuvra', server.ORIGIN + '/?quick=1',
+            js_api=DesktopApi(self, quick=True), width=width + FRAME, height=height + FRAME,
+            x=int(screen.x / scale) + (screen_width - width) // 2,
+            y=int(screen.y / scale) + screen_height - height - 70,
+            min_size=(120, 40), frameless=True, easy_drag=False,
+            on_top=True, focus=False, transparent=True, shadow=False, background_color='#000000')
+        see_through(self.window)    # the form exists by now, and shows only once its page starts loading
+        leave_keyboard_alone(self.window)
+        self.window.events.closing += self.closing
+        self.window.events.closed += self.closed
+
+    def open(self):
+        """Open the recording pill only when it is currently closed."""
+        if self.exiting or not self.lock.acquire(blocking=False):
+            return
+        try:
+            if self.window is not None:
+                return
+            candidate = self.paster.capture()
+            if candidate is not None:
+                self.next_target = candidate
+            self._open_locked()
+        except Exception:
+            logging.exception('Quick capture could not open')
+        finally:
+            self.lock.release()
+
     def toggle(self):
         if self.exiting or not self.lock.acquire(blocking=False):
             return
@@ -183,28 +271,7 @@ class QuickCapture:
             if candidate is not None:
                 self.next_target = candidate
             if self.window is None:
-                self.ready = False
-                self.allow_close = False
-                screens = webview.screens
-                screen = next((s for s in screens if s.x == 0 and s.y == 0), screens[0])
-                # WinForms reports physical bounds; create_window takes DPI-scaled units.
-                scale = 1 if sys.platform == 'darwin' else ctypes.windll.user32.GetDpiForSystem() / 96
-                screen_width, screen_height = int(screen.width / scale), int(screen.height / scale)
-                self.screen_bounds = (int(screen.x / scale), int(screen.y / scale), screen_width, screen_height)
-                self.stage = 'live'
-                width, height = PILL[self.stage]
-                width = min(width, screen_width - 40)
-                self.window = webview.create_window(
-                    'Nuvra', server.ORIGIN + '/?quick=1',
-                    js_api=DesktopApi(self, quick=True), width=width + FRAME, height=height + FRAME,
-                    x=int(screen.x / scale) + (screen_width - width) // 2,
-                    y=int(screen.y / scale) + screen_height - height - 70,
-                    min_size=(120, 40), frameless=True, easy_drag=False,
-                    on_top=True, focus=False, transparent=True, shadow=False, background_color='#000000')
-                see_through(self.window)    # the form exists by now, and shows only once its page starts loading
-                leave_keyboard_alone(self.window)
-                self.window.events.closing += self.closing
-                self.window.events.closed += self.closed
+                self._open_locked()
             elif self.ready:
                 self.window.restore()
                 self.window.show()
@@ -226,10 +293,18 @@ class QuickCapture:
                     logging.warning('Enter/Esc could not be reserved: %s', self.capture_keys.error)
                 self.window.evaluate_js('void window.relayQuickToggle()')
 
-    def finish(self, window):
+    def finish(self, window, strip_phrase=''):
         with self.lock:
             if self.window is window and self.ready and not self.exiting:
-                window.evaluate_js('void window.relayQuickFinish()')
+                arg = json.dumps(strip_phrase) if strip_phrase else ''
+                window.evaluate_js(f'void window.relayQuickFinish({arg})')
+
+    def finish_active(self, strip_phrase=''):
+        with self.lock:
+            window = self.window
+            if window is not None and self.ready and not self.exiting:
+                arg = json.dumps(strip_phrase) if strip_phrase else ''
+                window.evaluate_js(f'void window.relayQuickFinish({arg})')
 
     def place(self):
         """Exact size, centred above the bottom of the screen."""
@@ -474,6 +549,7 @@ def run():
     (paths.DATA / 'instance.json').write_text(json.dumps({'pid': os.getpid(), 'port': httpd.server_address[1]}), encoding='utf-8')
     capture = QuickCapture(store.get_setting('capture_shortcut', 'ctrl-alt-space'))
     monitor = make_meeting_monitor() if sys.platform == 'win32' else None
+    trigger_controller = make_trigger_controller(capture)
     try:
         meetings.recover()
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -486,11 +562,16 @@ def run():
         if monitor:
             window.events.loaded += monitor.start
             window.events.closed += monitor.stop
+        if trigger_controller:
+            window.events.loaded += trigger_controller.start
+            window.events.closed += trigger_controller.stop
         window.events.loaded += speech.prewarm   # only when the user asked for it; never blocks the window
         webview.start(capture.hotkey.start, gui='cocoa' if sys.platform == 'darwin' else 'edgechromium', private_mode=False,
                       storage_path=str(paths.DATA / 'NativeWebView'),
                       icon=str(server.ROOT / ('assets/icon.png' if sys.platform == 'darwin' else 'assets/relay.ico')))
     finally:
+        if trigger_controller:
+            trigger_controller.stop()
         if monitor:
             monitor.stop()
         meetings.shutdown()

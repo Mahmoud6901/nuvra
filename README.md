@@ -68,6 +68,11 @@ With Gemini Live, you can pause in Arabic and resume in English, or the other wa
 
 In **Settings → Recording shortcut**, choose a preset or **Custom shortcut…**. Press your combination in the field or type its name, such as `Ctrl + Alt + M`, then choose **Save shortcut**. If the operating system refuses the combination, Nuvra shows a warning and keeps your current shortcut. Shortcuts used only inside another app may still be available globally. After pasting, you control when to submit the text in the destination app.
 
+In **Settings → Hands-free triggers** (off by default), you can also open and finish the recording pill without touching the keyboard:
+
+- **Voice commands**: Uses the operating system's built-in on-device speech recognizer (`System.Speech` on Windows, on-device `SFSpeechRecognizer` on macOS). Say your configurable start phrase (default `Hey Nuvra`) to open the pill and start dictating, and your optional stop phrase (default `Send Nuvra`) to finish and paste.
+- **Hand gestures**: Uses a local MediaPipe hand-gesture model (~8.4 MB one-time download) on low-resolution camera frames kept in memory only. Hold your configurable start gesture (default Peace sign ✌️) to open dictation and a separate stop gesture (default Closed fist ✊) to finish and paste. Turning it off releases the camera immediately.
+
 With **Wispr Flow** selected, Nuvra's shortcut opens the capture pill. Use Flow's own shortcut to dictate into it. Nuvra prepares and pastes the text after Flow's output settles.
 
 If pasting fails, check the recording pill's status and **History** to recover the text. Nuvra also attempts to copy it to the clipboard.
@@ -104,6 +109,7 @@ Each meeting has a dated folder under `.local/asr-learning/meetings/` in the pro
 | Gemini 3.5 Transcribe Live | Only when selected with your own key. Sends the recording to Google while you speak. |
 | Cohere, Wispr Flow or Granola | Uses the selected provider's online speech service. |
 | Local Arabic translation | Runs through Ollama when enabled and available. |
+| Hands-free triggers (voice & hand gestures) | Off by default. Runs locally via OS on-device speech recognition and MediaPipe in memory; no audio or camera images are saved or uploaded. |
 | Structured prompts and translation fallback | Sends text through your selected Codex or Claude Code provider using your signed-in account. |
 | History | Stores recent text and destination information locally. |
 | Settings and vocabulary | Stored on your computer. |
