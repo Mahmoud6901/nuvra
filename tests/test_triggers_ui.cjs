@@ -7,7 +7,7 @@ const {boot,flush}=require('./test_translation_ui.cjs');
  // 1. Settings UI shows hands-free triggers in native desktop mode and saves voice & gesture preferences.
  let triggerPayload={
   nativeDesktop:true,
-  voice:{enabled:false,startPhrase:'Hey Nuvra',stopPhrase:'Send Nuvra',available:true,state:'off',error:null},
+  voice:{enabled:false,startPhrase:'Hey Nuvra',stopPhrase:'Send Nuvra',micName:'',mics:[{name:'Built-in Mic',default:true},{name:'BOYA mini 2',default:false}],available:true,modelReady:false,modelMb:78.2,download:{state:'idle',done:0,total:78203619,error:null},state:'off',error:null},
   gesture:{enabled:false,startGesture:'Victory',stopGesture:'Closed_Fist',cameraIndex:0,cameras:[{index:0,name:'Built-in Camera'},{index:1,name:'External 2K Camera'}],available:true,modelReady:false,modelMb:8.4,download:{state:'idle',done:0,total:8373440,error:null},state:'off',error:null},
  };
  const app=boot({status:{nativeDesktop:true},language:'en'});
@@ -17,8 +17,12 @@ const {boot,flush}=require('./test_translation_ui.cjs');
   app.requests.push({url,body});
   if(url==='/api/triggers')return {ok:true,json:async()=>triggerPayload};
   if(url==='/api/triggers/voice'){
-   triggerPayload={...triggerPayload,voice:{...triggerPayload.voice,...body,state:(body.enabled??triggerPayload.voice.enabled)?'listening':'off'}};
+   triggerPayload={...triggerPayload,voice:{...triggerPayload.voice,...body,state:(body.enabled??triggerPayload.voice.enabled)?(triggerPayload.voice.modelReady?'listening':'needs_model'):'off'}};
    return {ok:true,json:async()=>triggerPayload};
+  }
+  if(url==='/api/triggers/voice/download'){
+   triggerPayload={...triggerPayload,voice:{...triggerPayload.voice,modelReady:true,download:{state:'done',done:78203619,total:78203619,error:null},state:triggerPayload.voice.enabled?'listening':'off'}};
+   return {ok:true,json:async()=>triggerPayload.voice.download};
   }
   if(url==='/api/triggers/gesture'){
    triggerPayload={...triggerPayload,gesture:{...triggerPayload.gesture,...body,state:(body.enabled??triggerPayload.gesture.enabled)?(triggerPayload.gesture.modelReady?'watching':'needs_model'):'off'}};
@@ -39,9 +43,22 @@ const {boot,flush}=require('./test_translation_ui.cjs');
  assert.equal(n.get('voiceStartPhrase').value,'Hey Nuvra');
  assert.equal(n.get('voiceStopPhrase').value,'Send Nuvra');
  assert.equal(n.get('voiceTriggerStatus').textContent,'Off');
+ assert.equal(n.get('voiceModelRow').hidden,false);
  assert.equal(n.get('gestureModelRow').hidden,false);
 
- // Enable voice trigger and update phrases.
+ // Download voice model, select microphone, enable voice trigger, and update phrases.
+ await n.get('voiceModelDownload').click();
+ await flush();
+ assert.deepEqual(app.posted('/api/triggers/voice/download').at(-1).body,{model:'whisper_tiny'});
+ assert.equal(n.get('voiceModelRow').hidden,true);
+
+ assert.ok(n.get('voiceMicSelect').innerHTML.includes('BOYA mini 2'));
+ n.get('voiceMicSelect').value='BOYA mini 2';
+ await n.get('voiceMicSelect').listeners.change();
+ await flush();
+ assert.deepEqual(app.posted('/api/triggers/voice').at(-1).body,{micName:'BOYA mini 2'});
+ assert.equal(n.get('voiceMicSelect').value,'BOYA mini 2');
+
  n.get('voiceTriggerEnabled').checked=true;
  await n.get('voiceTriggerEnabled').listeners.change();
  await flush();

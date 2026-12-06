@@ -122,6 +122,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({**meetings.status(), 'promptsEnabled': meeting_prompt.enabled()})
             if path.path == '/api/triggers':
                 return self.respond(triggers.status())
+            if path.path == '/api/triggers/voice/progress':
+                return self.respond(triggers.VOICE_DOWNLOAD_JOB.progress())
             if path.path == '/api/triggers/gesture/progress':
                 return self.respond(triggers.DOWNLOAD_JOB.progress())
             if path.path == '/api/history':
@@ -279,7 +281,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/meetings/prompts':
                 return self.respond(meeting_prompt.set_enabled(body.get('enabled')))
             if self.path == '/api/triggers/voice':
-                return self.respond(triggers.set_voice_settings(body.get('enabled'), body.get('startPhrase'), body.get('stopPhrase')))
+                return self.respond(triggers.set_voice_settings(
+                    body.get('enabled'), body.get('startPhrase'), body.get('stopPhrase'), body.get('micName'),
+                ))
+            if self.path == '/api/triggers/voice/download':
+                return self.respond(triggers.VOICE_DOWNLOAD_JOB.start(body.get('model')))
+            if self.path == '/api/triggers/voice/cancel':
+                return self.respond(triggers.VOICE_DOWNLOAD_JOB.cancel())
             if self.path == '/api/triggers/gesture':
                 return self.respond(triggers.set_gesture_settings(
                     body.get('enabled'), body.get('startGesture'), body.get('stopGesture'), body.get('cameraIndex'),

@@ -23,6 +23,7 @@ class TriggerSettings(unittest.TestCase):
             'enabled': False,
             'startPhrase': triggers.DEFAULT_VOICE_START,
             'stopPhrase': triggers.DEFAULT_VOICE_STOP,
+            'micName': '',
         })
         self.assertEqual(triggers.gesture_settings(), {
             'enabled': False,
@@ -36,17 +37,19 @@ class TriggerSettings(unittest.TestCase):
         triggers.register_controller(controller)
         self.addCleanup(triggers.unregister_controller, controller)
 
-        triggers.set_voice_settings(enabled=True, start_phrase='  يا نوفرا  ', stop_phrase='ابعت يا نوفرا')
+        triggers.set_voice_settings(enabled=True, start_phrase='  يا نوفرا  ', stop_phrase='ابعت يا نوفرا', mic_name='Microphone (BOYA mini 2)')
         self.assertEqual(triggers.voice_settings(), {
             'enabled': True,
             'startPhrase': 'يا نوفرا',
             'stopPhrase': 'ابعت يا نوفرا',
+            'micName': 'Microphone (BOYA mini 2)',
         })
         controller.reconfigure.assert_called_with('voice')
 
-        # Empty stop phrase is allowed (disables voice stop).
-        triggers.set_voice_settings(stop_phrase='')
+        # Empty stop phrase is allowed (disables voice stop); empty micName resets to default.
+        triggers.set_voice_settings(stop_phrase='', mic_name='')
         self.assertEqual(triggers.voice_settings()['stopPhrase'], '')
+        self.assertEqual(triggers.voice_settings()['micName'], '')
 
         for kwargs in (
             {},
@@ -56,6 +59,8 @@ class TriggerSettings(unittest.TestCase):
             {'start_phrase': 'x' * 61},
             {'stop_phrase': 'a'},
             {'start_phrase': 'Hey Nuvra', 'stop_phrase': 'hey nuvra!'},
+            {'mic_name': 123},
+            {'mic_name': 'x' * 201},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 triggers.set_voice_settings(**kwargs)
@@ -113,25 +118,79 @@ class TriggerSettings(unittest.TestCase):
         self.assertIsNotNone(triggers.gesture_model_path())
         controller.reconfigure.assert_called_with('gesture')
 
+    def test_voice_model_download_job_checks_name_and_notifies_controller(self):
+        job = triggers.VoiceModelJob()
+        with self.assertRaises(ValueError):
+            job.start('wrong')
+        controller = MagicMock()
+        triggers.register_controller(controller)
+        self.addCleanup(triggers.unregister_controller, controller)
+
+        def fake_fetch(_url, dest, _sha, size, report):
+            report('voice', size // 2, size)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b'x' * size)
+            report('voice', size, size)
+
+        with patch.object(triggers.models, 'free_bytes', return_value=10**9), \
+                patch.object(triggers.models, 'fetch', side_effect=fake_fetch):
+            job.start('whisper_tiny')
+            job.thread.join(timeout=5)
+        self.assertEqual(job.progress()['state'], 'done')
+        self.assertEqual(job.progress()['done'], triggers.VOICE_MODEL['bytes'])
+        self.assertIsNotNone(triggers.voice_model_path())
+        controller.reconfigure.assert_called_with('voice')
+
 
 class VoiceTriggerLogic(unittest.TestCase):
     def test_phrase_matching_arabic_and_english(self):
         self.assertEqual(voice_trigger.match_phrase('Hey Nuvra!', 'Hey Nuvra', 'Send Nuvra', pill_open=False, confidence=0.9), 'open')
-        self.assertIsNone(voice_trigger.match_phrase('Hey Nuvra', 'Hey Nuvra', 'Send Nuvra', pill_open=False, confidence=0.4))
+        self.assertIsNone(voice_trigger.match_phrase('Hey Nuvra', 'Hey Nuvra', 'Send Nuvra', pill_open=False, confidence=0.2))
+        # Long sentence mentioning the start phrase must not falsely open the pill.
+        self.assertIsNone(voice_trigger.match_phrase('I told him Hey Nuvra yesterday at work', 'Hey Nuvra', 'Send Nuvra', pill_open=False, confidence=0.95))
         self.assertIsNone(voice_trigger.match_phrase('Hey Nuvra', 'Hey Nuvra', 'Send Nuvra', pill_open=True, confidence=0.95))
+        # Stop phrase only matches at the very end of the utterance, never in the middle.
         self.assertEqual(voice_trigger.match_phrase('please fix this send nuvra', 'Hey Nuvra', 'Send Nuvra', pill_open=True, confidence=0.85), 'stop')
+        self.assertIsNone(voice_trigger.match_phrase('do not say send nuvra yet', 'Hey Nuvra', 'Send Nuvra', pill_open=True, confidence=0.95))
         self.assertIsNone(voice_trigger.match_phrase('send nuvra', 'Hey Nuvra', '', pill_open=True, confidence=0.95))
         self.assertEqual(voice_trigger.match_phrase('يَا نُوفْرَا', 'يا نوفرا', 'خلاص نوفرا', pill_open=False, confidence=0.9), 'open')
         self.assertEqual(voice_trigger.match_phrase('ابعت كلامي خلاص نوفرا', 'يا نوفرا', 'خلاص نوفرا', pill_open=True, confidence=0.9), 'stop')
+
+    def test_speech_burst_detector_segments_speech_and_ignores_noise(self):
+        import numpy as np
+        det = voice_trigger.SpeechBurstDetector(min_speech_seconds=0.1, silence_end_frames=3, min_start_frames=2, pre_roll_frames=2)
+        loud = np.full(voice_trigger.FRAME_SAMPLES, 0.2, dtype=np.float32)
+        quiet = np.zeros(voice_trigger.FRAME_SAMPLES, dtype=np.float32)
+
+        # Single-frame spike never starts a burst.
+        self.assertIsNone(det.feed(loud, 0.9))
+        self.assertIsNone(det.feed(quiet, 0.1))
+
+        # Sustained speech followed by silence emits a clip.
+        for _ in range(5):
+            self.assertIsNone(det.feed(loud, 0.9))
+        self.assertIsNone(det.feed(quiet, 0.1))
+        self.assertIsNone(det.feed(quiet, 0.1))
+        clip = det.feed(quiet, 0.1)
+        self.assertIsNotNone(clip)
+        self.assertGreaterEqual(len(clip), 5 * voice_trigger.FRAME_SAMPLES)
+
+        # Near-silent frames (RMS below MIN_RMS) never emit even if VAD fired.
+        near_silent = np.full(voice_trigger.FRAME_SAMPLES, 0.0005, dtype=np.float32)
+        for _ in range(5):
+            self.assertIsNone(det.feed(near_silent, 0.9))
+        for _ in range(3):
+            self.assertIsNone(det.feed(near_silent, 0.1))
 
     def test_strip_trailing_phrase(self):
         self.assertEqual(voice_trigger.strip_trailing_phrase('Fix the login bug. Send Nuvra!', 'Send Nuvra'), 'Fix the login bug')
         self.assertEqual(voice_trigger.strip_trailing_phrase('Send Nuvra is the phrase', 'Send Nuvra'), 'Send Nuvra is the phrase')
         self.assertEqual(voice_trigger.strip_trailing_phrase('صلّح المشكلة، خلاص نوفرا', 'خلاص نوفرا'), 'صلّح المشكلة')
 
-    def test_monitor_lifecycle_pause_reload_and_cooldown(self):
+    def test_monitor_lifecycle_needs_model_mic_switch_pause_and_recovery(self):
         now = [100.0]
-        state = {'enabled': False, 'startPhrase': 'Hey Nuvra', 'stopPhrase': 'Send Nuvra'}
+        state = {'enabled': False, 'startPhrase': 'Hey Nuvra', 'stopPhrase': 'Send Nuvra', 'micName': ''}
+        model_path = [None]
         pill_open = [False]
         busy = [False]
         opened, stopped = [], []
@@ -139,8 +198,11 @@ class VoiceTriggerLogic(unittest.TestCase):
         backends = []
 
         class FakeBackend:
-            def __init__(self, phrases, on_phrase, on_error):
-                self.phrases = phrases
+            def __init__(self, path, mic_name, get_phrases, is_pill_open, on_phrase, on_error):
+                self.path = path
+                self.mic_name = mic_name
+                self.get_phrases = get_phrases
+                self.is_pill_open = is_pill_open
                 self.on_phrase = on_phrase
                 self.on_error = on_error
                 self.started = False
@@ -155,6 +217,7 @@ class VoiceTriggerLogic(unittest.TestCase):
 
         monitor = voice_trigger.VoiceTriggerMonitor(
             lambda: dict(state),
+            lambda: model_path[0],
             lambda: pill_open[0],
             lambda: busy[0],
             lambda: (opened.append(now[0]), open_event.set()),
@@ -169,12 +232,18 @@ class VoiceTriggerLogic(unittest.TestCase):
         self.assertEqual(len(backends), 0)
         self.assertEqual(monitor.status()['state'], 'off')
 
-        # Enable: starts backend with both phrases.
+        # Enabled without model: stays in needs_model and never opens mic.
         state['enabled'] = True
+        monitor.step()
+        self.assertEqual(len(backends), 0)
+        self.assertEqual(monitor.status()['state'], 'needs_model')
+
+        # Model ready: starts backend on default mic.
+        model_path[0] = Path('voice-trigger-tiny')
         monitor.step()
         self.assertEqual(len(backends), 1)
         self.assertTrue(backends[0].started)
-        self.assertEqual(backends[0].phrases, ('Hey Nuvra', 'Send Nuvra'))
+        self.assertEqual(backends[0].mic_name, '')
         self.assertEqual(monitor.status()['state'], 'listening')
 
         # Trigger open, then verify cooldown blocks immediate repeat.
@@ -191,34 +260,39 @@ class VoiceTriggerLogic(unittest.TestCase):
         self.assertTrue(stop_event.wait(2))
         self.assertEqual(stopped, ['Send Nuvra'])
 
+        # Switching microphone stops old backend and opens the selected mic.
+        state['micName'] = 'Microphone (BOYA mini 2)'
+        monitor.step()
+        self.assertTrue(backends[0].stopped)
+        self.assertEqual(len(backends), 2)
+        self.assertEqual(backends[1].mic_name, 'Microphone (BOYA mini 2)')
+
         # Meeting active pauses and stops backend.
         busy[0] = True
         monitor.step()
-        self.assertTrue(backends[0].stopped)
+        self.assertTrue(backends[1].stopped)
         self.assertEqual(monitor.status()['state'], 'paused')
 
-        # Meeting ends + phrase changed: restarts backend with new phrases.
+        # Meeting ends: restarts backend.
         busy[0] = False
-        state['startPhrase'] = 'Open Nuvra'
         monitor.step()
-        self.assertEqual(len(backends), 2)
-        self.assertEqual(backends[1].phrases, ('Open Nuvra', 'Send Nuvra'))
+        self.assertEqual(len(backends), 3)
 
         # Unexpected runtime error tears down the dead backend and restarts after backoff.
-        backends[1].on_error('Audio reset')
+        backends[2].on_error('Audio reset')
         self.assertEqual(monitor.status()['state'], 'error')
         monitor.step()  # within retry backoff: stops dead backend, stays in error
-        self.assertTrue(backends[1].stopped)
-        self.assertEqual(len(backends), 2)
+        self.assertTrue(backends[2].stopped)
+        self.assertEqual(len(backends), 3)
         now[0] += voice_trigger.RETRY_BACKOFF_SECONDS + 1.0
         monitor.step()  # after backoff: starts fresh backend
-        self.assertEqual(len(backends), 3)
+        self.assertEqual(len(backends), 4)
         self.assertEqual(monitor.status()['state'], 'listening')
 
         # Disable releases backend.
         state['enabled'] = False
         monitor.step()
-        self.assertTrue(backends[2].stopped)
+        self.assertTrue(backends[3].stopped)
         self.assertEqual(monitor.status()['state'], 'off')
 
 
@@ -444,10 +518,14 @@ class QuickCaptureAndRoutes(unittest.TestCase):
                     code, _ = call('POST', '/api/triggers/voice', {'enabled': True}, token='bad')
                     self.assertEqual(code, 403)
 
-                    code, updated = call('POST', '/api/triggers/voice', {'enabled': True, 'startPhrase': 'Hey Nuvra', 'stopPhrase': 'Done Nuvra'})
+                    code, updated = call('POST', '/api/triggers/voice', {'enabled': True, 'startPhrase': 'Hey Nuvra', 'stopPhrase': 'Done Nuvra', 'micName': 'USB Mic'})
                     self.assertEqual(code, 200)
                     self.assertTrue(updated['voice']['enabled'])
                     self.assertEqual(updated['voice']['stopPhrase'], 'Done Nuvra')
+                    self.assertEqual(updated['voice']['micName'], 'USB Mic')
+
+                    code, _ = call('POST', '/api/triggers/voice/download', {})
+                    self.assertEqual(code, 400)
 
                     code, updated = call('POST', '/api/triggers/gesture', {'enabled': True, 'startGesture': 'Open_Palm', 'stopGesture': 'Closed_Fist'})
                     self.assertEqual(code, 200)
@@ -461,14 +539,19 @@ class QuickCaptureAndRoutes(unittest.TestCase):
                     httpd.server_close()
 
     def test_available_handles_loaded_modules_without_spec(self):
-        """pythonnet sets sys.modules['clr'].__spec__ = None once pywebview loads it."""
+        """Module availability checks tolerate loaded modules whose __spec__ is None."""
         import sys
         import types
-        synthetic_clr = types.ModuleType('clr')
-        synthetic_clr.__spec__ = None
-        with patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, {'clr': synthetic_clr}):
+        synthetic_pa = types.ModuleType('pyaudiowpatch')
+        synthetic_pa.__spec__ = None
+        synthetic_fw = types.ModuleType('faster_whisper')
+        synthetic_fw.__spec__ = None
+        synthetic_ort = types.ModuleType('onnxruntime')
+        synthetic_ort.__spec__ = None
+        with patch.object(sys, 'platform', 'win32'), \
+                patch.dict(sys.modules, {'pyaudiowpatch': synthetic_pa, 'faster_whisper': synthetic_fw, 'onnxruntime': synthetic_ort}):
             self.assertTrue(voice_trigger.available())
-        with patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, {'clr': None}):
+        with patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, {'pyaudiowpatch': None}):
             self.assertFalse(voice_trigger.available())
         synthetic_mp = types.ModuleType('mediapipe')
         synthetic_mp.__spec__ = None

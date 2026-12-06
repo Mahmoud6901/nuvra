@@ -169,17 +169,18 @@ class TriggerController:
         self.capture = capture
         self.voice = voice_trigger.VoiceTriggerMonitor(
             triggers.voice_settings,
+            triggers.voice_model_path,
             lambda: capture.is_open,
             meetings.active,
-            capture.open,
-            lambda phrase='': capture.finish_active(phrase),
+            lambda: capture.open(source='voice'),
+            lambda phrase='': capture.finish_active(phrase, source='voice'),
         )
         self.gesture = gesture_trigger.GestureTriggerMonitor(
             triggers.gesture_settings,
             triggers.gesture_model_path,
             lambda: capture.is_open,
-            capture.open,
-            capture.finish_active,
+            lambda: capture.open(source='gesture'),
+            lambda: capture.finish_active(source='gesture'),
         )
 
     def start(self):
@@ -247,13 +248,14 @@ class QuickCapture:
         self.window.events.closing += self.closing
         self.window.events.closed += self.closed
 
-    def open(self):
+    def open(self, source='trigger'):
         """Open the recording pill only when it is currently closed."""
         if self.exiting or not self.lock.acquire(blocking=False):
             return
         try:
             if self.window is not None:
                 return
+            logging.info('QuickCapture open (source=%s)', source)
             candidate = self.paster.capture()
             if candidate is not None:
                 self.next_target = candidate
@@ -263,7 +265,7 @@ class QuickCapture:
         finally:
             self.lock.release()
 
-    def toggle(self):
+    def toggle(self, source='hotkey'):
         if self.exiting or not self.lock.acquire(blocking=False):
             return
         try:
@@ -271,8 +273,10 @@ class QuickCapture:
             if candidate is not None:
                 self.next_target = candidate
             if self.window is None:
+                logging.info('QuickCapture open (source=%s)', source)
                 self._open_locked()
             elif self.ready:
+                logging.info('QuickCapture toggle (source=%s)', source)
                 self.window.restore()
                 self.window.show()
                 self.window.evaluate_js('void window.relayQuickToggle()')
@@ -299,10 +303,11 @@ class QuickCapture:
                 arg = json.dumps(strip_phrase) if strip_phrase else ''
                 window.evaluate_js(f'void window.relayQuickFinish({arg})')
 
-    def finish_active(self, strip_phrase=''):
+    def finish_active(self, strip_phrase='', source='trigger'):
         with self.lock:
             window = self.window
             if window is not None and self.ready and not self.exiting:
+                logging.info('QuickCapture finish (source=%s)', source)
                 arg = json.dumps(strip_phrase) if strip_phrase else ''
                 window.evaluate_js(f'void window.relayQuickFinish({arg})')
 

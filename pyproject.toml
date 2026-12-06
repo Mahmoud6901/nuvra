@@ -18,7 +18,6 @@ dependencies = [
     "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
     "pyobjc-framework-Security>=10; sys_platform == 'darwin'",
-    "pyobjc-framework-Speech>=10; sys_platform == 'darwin'",
     "pyobjc-framework-AVFoundation>=10; sys_platform == 'darwin'",
 ]
 

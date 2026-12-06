@@ -179,6 +179,7 @@ class GestureHoldState:
         self.hold_started = None
         self.last_seen = None
         self.last_trigger = -1e9
+        self.last_match = (None, 0.0)
 
     def reset(self):
         self.hold_action = None
@@ -195,14 +196,16 @@ class GestureHoldState:
         if not target or target == 'none':
             self.reset()
             return None
-        matched = any(name == target and score >= self.min_confidence for name, score in gestures)
-        if matched:
+        scores = [score for name, score in gestures if name == target and score >= self.min_confidence]
+        if scores:
+            best_score = max(scores)
             if self.hold_action != action or self.hold_started is None:
                 self.hold_action = action
                 self.hold_started = now
             self.last_seen = now
             if now - self.hold_started >= self.hold_seconds:
                 self.last_trigger = now
+                self.last_match = (target, float(best_score))
                 self.reset()
                 return action
             return None
@@ -459,8 +462,12 @@ class GestureTriggerMonitor:
             self.clock(),
         )
         if action == 'open':
+            matched_name, matched_score = getattr(self.hold, 'last_match', (settings.get('startGesture', ''), 0.0))
+            logging.info('Gesture trigger matched (open, gesture=%s, score=%.2f)', matched_name, float(matched_score or 0.0))
             threading.Thread(target=self.on_open, name='gesture-trigger-open', daemon=True).start()
         elif action == 'stop':
+            matched_name, matched_score = getattr(self.hold, 'last_match', (settings.get('stopGesture', ''), 0.0))
+            logging.info('Gesture trigger matched (stop, gesture=%s, score=%.2f)', matched_name, float(matched_score or 0.0))
             threading.Thread(target=self.on_stop, name='gesture-trigger-stop', daemon=True).start()
         return ACTIVE_INTERVAL if hand_present else IDLE_INTERVAL
 

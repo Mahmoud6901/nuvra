@@ -418,19 +418,28 @@ const RELAY_EN={
 "اختار الكاميرا من القائمة.":"Choose a camera from the list.",
  "إيماءة الإيقاف لازم تكون مختلفة عن إيماءة الفتح.":"The stop gesture must be different from the start gesture.",
  "اختار نموذج الإيماءات للتحميل.":"Choose the gesture model to download.",
+ "اختار نموذج الأوامر الصوتية للتحميل.":"Choose the voice command model to download.",
+ "اختار الميكروفون من القائمة.":"Choose a microphone from the list.",
  "التحميل فشل. راجع النت وجرّب تاني.":"The download failed. Check your connection and try again.",
- "مفيش محرك تعرّف على الكلام متثبّت على Windows.":"No Windows speech recognizer is installed.",
  "ما قدرتش أفتح الميكروفون للأوامر الصوتية.":"Couldn't open the microphone for voice commands.",
+ "الميكروفون المختار مش متوصل دلوقتي. اختار ميكروفون تاني أو وصّله.":"The selected microphone isn't connected right now. Choose another microphone or reconnect it.",
+ "الميكروفون اتفصل أو وقف. هجرّب أفتحه تاني تلقائيًا.":"The microphone disconnected or stopped. Retrying automatically.",
  "الأوامر الصوتية وقفت بسبب خطأ. جرّب تقفلها وتشغّلها تاني.":"Voice commands stopped after an error. Try turning them off and on again.",
- "اسمح لـ Nuvra بالتعرّف على الكلام والميكروفون من إعدادات الخصوصية في النظام.":"Allow Nuvra to use Speech Recognition and the Microphone in System Settings > Privacy & Security.",
  "الأوامر الصوتية مش متاحة على الجهاز ده.":"Voice commands aren't available on this computer.",
+ "حمّل نموذج الأوامر الصوتية الأول.":"Download the voice command model first.",
  "ما لقيتش كاميرا متاحة. اتأكد إنها مش مستخدمة في تطبيق تاني واسمح بإذن الكاميرا.":"No available camera was found. Make sure another app isn't using it and allow camera permission.",
  "إيماءات اليد وقفت بسبب خطأ. جرّب تقفلها وتشغّلها تاني.":"Hand gestures stopped after an error. Try turning them off and on again.",
  "حمّل نموذج الإيماءات الأول.":"Download the gesture model first.",
  "التشغيل بدون لوحة مفاتيح":"Hands-free triggers",
  "افتح شريط التسجيل وانهيه بالصوت أو بإيماءة اليد من أي تطبيق. كل حاجة بتشتغل على جهازك بس.":"Open and finish the recording popup by voice or hand gesture from any app. Everything runs locally on this computer.",
  "افتح وانهي التسجيل بالأمر الصوتي":"Open and finish dictation with voice commands",
- "بيستخدم التعرّف على الكلام المدمج في النظام على جهازك. بيقف تلقائيًا لو قفلته أو أثناء تسجيل الاجتماعات.":"Uses your operating system's built-in on-device speech recognition. Pauses automatically when turned off or during meeting recordings.",
+ "بيشتغل على جهازك بس بـ Silero VAD وWhisper خفيف (عربي وإنجليزي) من غير ما يبعت صوت. بيقف تلقائيًا لو قفلته أو أثناء تسجيل الاجتماعات.":"Runs locally with Silero VAD and lightweight Whisper (Arabic and English) without sending audio. Pauses automatically when turned off or during meeting recordings.",
+ "الميكروفون":"Microphone",
+ "الميكروفون الافتراضي":"Default microphone",
+ "حمّل نموذج الأوامر الصوتية":"Download voice model",
+ "محتاج تحميل نموذج الأوامر الصوتية ({mb} MB) مرة واحدة.":"Needs a one-time voice model download ({mb} MB).",
+ "بيتحمّل نموذج الأوامر الصوتية · {done} من {total} MB":"Downloading voice model · {done} of {total} MB",
+ "نموذج الأوامر الصوتية جاهز.":"The voice command model is ready.",
  "عبارة الفتح":"Start phrase",
  "عبارة الإنهاء (اختياري)":"Stop phrase (optional)",
  "حفظ عبارات الصوت":"Save voice phrases",
@@ -770,10 +779,17 @@ dialog p{margin-bottom:10px;color:var(--muted);font-size:14px}
    <p class="group-help">افتح شريط التسجيل وانهيه بالصوت أو بإيماءة اليد من أي تطبيق. كل حاجة بتشتغل على جهازك بس.</p>
    <div class="setting-block" id="voiceTriggerBlock">
     <label class="choice"><input id="voiceTriggerEnabled" type="checkbox">افتح وانهي التسجيل بالأمر الصوتي</label>
-    <p class="group-help" id="voiceTriggerHelp">بيستخدم التعرّف على الكلام المدمج في النظام على جهازك. بيقف تلقائيًا لو قفلته أو أثناء تسجيل الاجتماعات.</p>
+    <p class="group-help" id="voiceTriggerHelp">بيشتغل على جهازك بس بـ Silero VAD وWhisper خفيف (عربي وإنجليزي) من غير ما يبعت صوت. بيقف تلقائيًا لو قفلته أو أثناء تسجيل الاجتماعات.</p>
+    <div class="setting"><label for="voiceMicSelect">الميكروفون</label><select id="voiceMicSelect"><option value="">الميكروفون الافتراضي</option></select></div>
     <div class="setting"><label for="voiceStartPhrase">عبارة الفتح</label><input class="field" type="text" id="voiceStartPhrase" dir="auto" maxlength="60" placeholder="Hey Nuvra"></div>
     <div class="setting"><label for="voiceStopPhrase">عبارة الإنهاء (اختياري)</label><input class="field" type="text" id="voiceStopPhrase" dir="auto" maxlength="60" placeholder="Send Nuvra"></div>
     <div class="inline-actions"><button class="btn" id="voiceTriggerSave">حفظ عبارات الصوت</button></div>
+    <div id="voiceModelRow" class="inline-actions" hidden>
+     <button class="btn" id="voiceModelDownload">حمّل نموذج الأوامر الصوتية</button>
+     <button class="text-btn" id="voiceModelCancel" hidden>إلغاء</button>
+     <span class="row-note" id="voiceModelNote"></span>
+    </div>
+    <div id="voiceProgressWrap" hidden><progress id="voiceProgress" max="1" value="0"></progress><p class="row-progress" id="voiceProgressText" role="status"></p></div>
     <p class="group-help" id="voiceTriggerStatus" role="status"></p>
    </div>
    <div class="setting-block" id="gestureTriggerBlock">
@@ -1863,7 +1879,19 @@ window.relayQuickClose=()=>{
  }else if(busy||inlinePendingId)return false;
  quickEnding=true;pendingVoiceStopPhrase='';clearTimeout(quickCloseTimer);clearTimeout(quickTimer);quickTimer=null;cancelInline();finishRecording(true);cancelLiveStream();clearAudio();return true;
 };
-let triggersState=null,triggersSaving=false,gesturePoll=null;
+let triggersState=null,triggersSaving=false,voicePoll=null,gesturePoll=null;
+function renderVoiceProgress(p,mb){
+ const downloading=p?.state==='downloading';
+ $('voiceModelDownload').hidden=downloading;
+ $('voiceModelCancel').hidden=!downloading;
+ $('voiceProgressWrap').hidden=!downloading;
+ if(downloading){
+  const total=p.total||1,done=p.done||0;
+  $('voiceProgress').value=done/total;
+  $('voiceProgressText').textContent=tr('بيتحمّل نموذج الأوامر الصوتية · {done} من {total} MB',{done:(done/1e6).toFixed(1),total:(total/1e6).toFixed(1)});
+ }else{$('voiceProgressText').textContent='';}
+ $('voiceModelNote').textContent=downloading?'':tr('محتاج تحميل نموذج الأوامر الصوتية ({mb} MB) مرة واحدة.',{mb:mb||78.2});
+}
 function renderGestureProgress(p,mb){
  const downloading=p?.state==='downloading';
  $('gestureModelDownload').hidden=downloading;
@@ -1883,13 +1911,25 @@ function showTriggers(t){
  const v=t.voice||{};
  $('voiceTriggerEnabled').checked=!!v.enabled;
  $('voiceTriggerEnabled').disabled=triggersSaving||!v.available;
+ const micSelect=$('voiceMicSelect'),rawMics=Array.isArray(v.mics)?v.mics:[];
+ const selectedMic=typeof v.micName==='string'?v.micName:'';
+ const micOptions=[{name:'',label:tr('الميكروفون الافتراضي')},...rawMics.map(m=>({name:m.name,label:m.name}))];
+ if(selectedMic&&!micOptions.some(m=>m.name===selectedMic))micOptions.push({name:selectedMic,label:selectedMic});
+ micSelect.innerHTML=micOptions.map(m=>`<option value="${esc(m.name)}">${esc(m.label)}</option>`).join('');
+ micSelect.value=selectedMic;
+ micSelect.disabled=triggersSaving||!v.available;
  if(document.activeElement!==$('voiceStartPhrase'))$('voiceStartPhrase').value=v.startPhrase||'Hey Nuvra';
  if(document.activeElement!==$('voiceStopPhrase'))$('voiceStopPhrase').value=v.stopPhrase??'';
  $('voiceStartPhrase').disabled=triggersSaving||!v.available;
  $('voiceStopPhrase').disabled=triggersSaving||!v.available;
  $('voiceTriggerSave').disabled=triggersSaving||!v.available;
- const voiceText=!v.available?tr('الأوامر الصوتية مش متاحة على الجهاز ده.'):v.error?tr(v.error):v.state==='listening'?tr('شغّال · بيسمع لعبارة الفتح'):v.state==='paused'?tr('متوقف مؤقتًا أثناء تسجيل الاجتماع'):tr('مقفول');
+ const voiceDownloading=v.download?.state==='downloading';
+ $('voiceModelRow').hidden=!v.available||!!v.modelReady;
+ renderVoiceProgress(v.download,v.modelMb);
+ const voiceText=!v.available?tr('الأوامر الصوتية مش متاحة على الجهاز ده.'):v.download?.state==='error'&&v.download?.error?tr(v.download.error):v.error?tr(v.error):!v.modelReady&&v.enabled?tr('حمّل نموذج الأوامر الصوتية الأول.'):v.state==='listening'?tr('شغّال · بيسمع لعبارة الفتح'):v.state==='paused'?tr('متوقف مؤقتًا أثناء تسجيل الاجتماع'):tr('مقفول');
  $('voiceTriggerStatus').textContent=voiceText;
+ clearTimeout(voicePoll);voicePoll=null;
+ if(voiceDownloading)voicePoll=setTimeout(pollVoiceDownload,500);
  const g=t.gesture||{};
  $('gestureTriggerEnabled').checked=!!g.enabled;
  $('gestureTriggerEnabled').disabled=triggersSaving||!g.available;
@@ -1914,6 +1954,19 @@ function showTriggers(t){
 async function refreshTriggers(){
  if(quickCapture||triggersSaving)return;
  try{showTriggers(await api('/api/triggers'));}catch{}
+}
+async function pollVoiceDownload(){
+ clearTimeout(voicePoll);voicePoll=null;
+ try{
+  const p=await api('/api/triggers/voice/progress');
+  if(!triggersState)return;
+  triggersState={...triggersState,voice:{...triggersState.voice,download:p}};
+  renderVoiceProgress(p,triggersState.voice.modelMb);
+  if(p.state==='downloading'){voicePoll=setTimeout(pollVoiceDownload,500);return;}
+  await refreshTriggers();
+  if(p.state==='done')notice(tr('نموذج الأوامر الصوتية جاهز.'),true);
+  else if(p.state==='error'&&p.error)notice(tr(p.error));
+ }catch(e){notice(e.message);}
 }
 async function pollGestureDownload(){
  clearTimeout(gesturePoll);gesturePoll=null;
@@ -1941,7 +1994,16 @@ async function saveGestureTrigger(body){
  catch(e){triggersSaving=false;if(triggersState)showTriggers(triggersState);notice(e.message);}
 }
 $('voiceTriggerEnabled').addEventListener('change',()=>saveVoiceTrigger({enabled:$('voiceTriggerEnabled').checked}));
+$('voiceMicSelect').addEventListener('change',()=>saveVoiceTrigger({micName:$('voiceMicSelect').value}));
 $('voiceTriggerSave').addEventListener('click',()=>saveVoiceTrigger({startPhrase:$('voiceStartPhrase').value,stopPhrase:$('voiceStopPhrase').value}));
+$('voiceModelDownload').addEventListener('click',async()=>{
+ try{
+  const p=await api('/api/triggers/voice/download',{model:'whisper_tiny'});
+  if(triggersState){triggersState={...triggersState,voice:{...triggersState.voice,download:p}};showTriggers(triggersState);}
+  if(p.state==='done'){await refreshTriggers();notice(tr('نموذج الأوامر الصوتية جاهز.'),true);}
+ }catch(e){notice(e.message);}
+});
+$('voiceModelCancel').addEventListener('click',async()=>{try{await api('/api/triggers/voice/cancel',{});await refreshTriggers();}catch(e){notice(e.message);}});
 $('gestureTriggerEnabled').addEventListener('change',()=>saveGestureTrigger({enabled:$('gestureTriggerEnabled').checked}));
 $('gestureCameraSelect').addEventListener('change',()=>saveGestureTrigger({cameraIndex:Number($('gestureCameraSelect').value)}));
 $('gestureStartSelect').addEventListener('change',()=>{

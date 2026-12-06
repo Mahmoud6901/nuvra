@@ -25,8 +25,26 @@ GESTURE_MODEL = {
     'bytes': 8_373_440,
 }
 
+VOICE_MODEL = {
+    'name': 'whisper_tiny',
+    'folder': 'voice-trigger-tiny',
+    'base_url': 'https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356',
+    'bytes': 78_203_619,
+    'files': (
+        {'name': 'config.json', 'bytes': 2_249,
+         'sha256': 'a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8'},
+        {'name': 'vocabulary.txt', 'bytes': 459_861,
+         'sha256': '34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913'},
+        {'name': 'tokenizer.json', 'bytes': 2_203_239,
+         'sha256': 'fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab'},
+        {'name': 'model.bin', 'bytes': 75_538_270,
+         'sha256': 'dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1'},
+    ),
+}
+
 MAX_PHRASE = 60
 MIN_PHRASE = 2
+MAX_MIC_NAME = 200
 MAX_CAMERA_INDEX = 15
 ARABIC_DIACRITICS = re.compile(r'[\u064b-\u065f\u0670\u0640]')
 PUNCTUATION = re.compile(r'[^\w\s]+', re.UNICODE)
@@ -62,22 +80,35 @@ def _valid_phrase(value, *, allow_empty=False, error=''):
     return cleaned
 
 
+def _valid_mic_name(value):
+    if not isinstance(value, str):
+        raise ValueError('اختار الميكروفون من القائمة.')
+    cleaned = value.strip()
+    if len(cleaned) > MAX_MIC_NAME or any(ud.category(c) in ('Cc', 'Cs', 'Cf') for c in cleaned):
+        raise ValueError('اختار الميكروفون من القائمة.')
+    return cleaned
+
+
 def voice_settings():
     start = store.get_setting('voice_trigger_start_phrase', DEFAULT_VOICE_START)
     stop = store.get_setting('voice_trigger_stop_phrase', DEFAULT_VOICE_STOP)
+    mic = store.get_setting('voice_trigger_mic', '')
     if not isinstance(start, str) or not start.strip():
         start = DEFAULT_VOICE_START
     if not isinstance(stop, str):
         stop = DEFAULT_VOICE_STOP
+    if not isinstance(mic, str):
+        mic = ''
     return {
         'enabled': bool(store.get_setting('voice_trigger_enabled', 0)),
         'startPhrase': start,
         'stopPhrase': stop,
+        'micName': mic.strip(),
     }
 
 
-def set_voice_settings(enabled=None, start_phrase=None, stop_phrase=None):
-    if enabled is None and start_phrase is None and stop_phrase is None:
+def set_voice_settings(enabled=None, start_phrase=None, stop_phrase=None, mic_name=None):
+    if enabled is None and start_phrase is None and stop_phrase is None and mic_name is None:
         raise ValueError('مافيش إعدادات لتحديثها.')
     current = voice_settings()
     if enabled is not None:
@@ -94,11 +125,13 @@ def set_voice_settings(enabled=None, start_phrase=None, stop_phrase=None):
         _valid_phrase(stop_phrase, allow_empty=True, error='عبارة إيقاف التسجيل لازم تكون فاضية أو من حرفين لـ 60 حرف.')
         if stop_phrase is not None else current['stopPhrase']
     )
+    next_mic = _valid_mic_name(mic_name) if mic_name is not None else current['micName']
     if next_stop and normalize_phrase(next_stop) == normalize_phrase(next_start):
         raise ValueError('عبارة الإيقاف لازم تكون مختلفة عن عبارة الفتح.')
     store.set_setting('voice_trigger_enabled', int(next_enabled))
     store.set_setting('voice_trigger_start_phrase', next_start)
     store.set_setting('voice_trigger_stop_phrase', next_stop)
+    store.set_setting('voice_trigger_mic', next_mic)
     notify_controller('voice')
     return status()
 
@@ -171,6 +204,24 @@ def gesture_model_path():
     except OSError:
         pass
     return None
+
+
+def voice_model_dest():
+    return models.models_dir() / VOICE_MODEL['folder']
+
+
+def voice_model_path():
+    folder = voice_model_dest()
+    try:
+        if not folder.is_dir():
+            return None
+        for spec in VOICE_MODEL['files']:
+            item = folder / spec['name']
+            if not item.is_file() or item.stat().st_size != spec['bytes']:
+                return None
+        return folder
+    except OSError:
+        return None
 
 
 class GestureModelJob:
@@ -248,7 +299,99 @@ class GestureModelJob:
         notify_controller('gesture')
 
 
+class VoiceModelJob:
+    """One background download for faster-whisper-tiny (voice commands) with SHA-256 verification."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.state = {'state': 'idle', 'done': 0, 'total': VOICE_MODEL['bytes'], 'error': None}
+        self.cancelled = threading.Event()
+        self.thread = None
+
+    def progress(self):
+        with self.lock:
+            return dict(self.state)
+
+    def start(self, model_name):
+        if model_name != VOICE_MODEL['name']:
+            raise ValueError('اختار نموذج الأوامر الصوتية للتحميل.')
+        if voice_model_path() is not None:
+            with self.lock:
+                self.state = {'state': 'done', 'done': VOICE_MODEL['bytes'], 'total': VOICE_MODEL['bytes'], 'error': None}
+            notify_controller('voice')
+            return self.progress()
+        with self.lock:
+            if self.state['state'] == 'downloading':
+                raise ValueError('فيه تحميل شغال بالفعل.')
+            need = VOICE_MODEL['bytes'] + 40_000_000
+            free = models.free_bytes()
+            if free < need:
+                raise ValueError(f'فضّي مساحة الأول: التحميل محتاج {need / 1e9:.1f} GB والمتاح {free / 1e9:.1f} GB.')
+            self.cancelled.clear()
+            self.state = {'state': 'downloading', 'done': 0, 'total': VOICE_MODEL['bytes'], 'error': None}
+            self.thread = threading.Thread(target=self._run, name='voice-model-download', daemon=True)
+            self.thread.start()
+        return self.progress()
+
+    def cancel(self):
+        self.cancelled.set()
+        with self.lock:
+            if self.state['state'] == 'downloading':
+                self.state['state'] = 'cancelled'
+        return self.progress()
+
+    def _run(self):
+        folder = voice_model_dest()
+        completed = 0
+        total_all = VOICE_MODEL['bytes']
+        try:
+            for spec in VOICE_MODEL['files']:
+                if self.cancelled.is_set():
+                    raise InterruptedError()
+                dest = folder / spec['name']
+                if dest.is_file() and dest.stat().st_size == spec['bytes']:
+                    completed += spec['bytes']
+                    with self.lock:
+                        self.state.update(done=min(completed, total_all), total=total_all)
+                    continue
+                base_done = completed
+
+                def report(_stage, done, _file_total, offset=base_done):
+                    if self.cancelled.is_set():
+                        raise InterruptedError()
+                    with self.lock:
+                        self.state.update(done=min(offset + done, total_all), total=total_all)
+
+                url = f"{VOICE_MODEL['base_url']}/{spec['name']}"
+                models.fetch(url, dest, spec['sha256'], spec['bytes'], report)
+                completed += spec['bytes']
+                with self.lock:
+                    self.state.update(done=min(completed, total_all), total=total_all)
+        except InterruptedError:
+            with self.lock:
+                self.state.update(state='cancelled', error=None)
+            return
+        except ValueError as error:
+            with self.lock:
+                self.state.update(state='error', error=str(error))
+            return
+        except (urllib.error.URLError, OSError):
+            logging.exception('Voice model download failed')
+            with self.lock:
+                self.state.update(state='error', error='التحميل فشل. راجع النت وجرّب تاني.')
+            return
+        except Exception:
+            logging.exception('Voice model download failed')
+            with self.lock:
+                self.state.update(state='error', error='التحميل فشل. جرّب تاني.')
+            return
+        with self.lock:
+            self.state.update(state='done', done=total_all, total=total_all, error=None)
+        notify_controller('voice')
+
+
 DOWNLOAD_JOB = GestureModelJob()
+VOICE_DOWNLOAD_JOB = VoiceModelJob()
 
 
 def register_controller(controller):
@@ -283,8 +426,16 @@ def status():
     gesture_runtime = runtime.get('gesture') or {}
     voice_avail = voice_trigger.available()
     gesture_avail = gesture_trigger.available()
+    voice_model_ready = voice_model_path() is not None
     model_ready = gesture_model_path() is not None
-    default_voice_state = 'unavailable' if not voice_avail else ('listening' if voice['enabled'] else 'off')
+    if not voice_avail:
+        default_voice_state = 'unavailable'
+    elif not voice['enabled']:
+        default_voice_state = 'off'
+    elif not voice_model_ready:
+        default_voice_state = 'needs_model'
+    else:
+        default_voice_state = 'listening'
     if not gesture_avail:
         default_gesture_state = 'unavailable'
     elif not gesture['enabled']:
@@ -297,8 +448,12 @@ def status():
         'voice': {
             **voice,
             'available': voice_avail,
+            'modelReady': voice_model_ready,
+            'modelMb': round(VOICE_MODEL['bytes'] / 1e6, 1),
+            'download': VOICE_DOWNLOAD_JOB.progress(),
             'state': voice_runtime.get('state', default_voice_state),
             'error': voice_runtime.get('error'),
+            'mics': voice_trigger.list_microphones(),
             'platform': sys.platform,
             'supported': sys.platform in ('win32', 'darwin'),
         },

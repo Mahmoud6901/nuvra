@@ -11,7 +11,7 @@ a = Analysis(
           + collect_data_files('faster_whisper')
           + collect_data_files('mediapipe'),
     binaries=collect_dynamic_libs('ctranslate2') + collect_dynamic_libs('mediapipe'),
-    hiddenimports=['webview.platforms.cocoa', 'ApplicationServices', 'Quartz', 'Speech', 'AVFoundation'],
+    hiddenimports=['webview.platforms.cocoa', 'ApplicationServices', 'Quartz', 'AVFoundation'],
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='Nuvra', console=False,
@@ -27,7 +27,6 @@ app = BUNDLE(
         'NSHighResolutionCapable': True,
         'NSMicrophoneUsageDescription': 'Nuvra records your voice to prepare and paste dictated text.',
         'NSCameraUsageDescription': 'Nuvra uses your camera locally to detect hand gestures that open or finish dictation.',
-        'NSSpeechRecognitionUsageDescription': 'Nuvra uses on-device speech recognition to listen for your voice trigger phrases.',
         'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
     },
 )
