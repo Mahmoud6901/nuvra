@@ -281,7 +281,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/triggers/voice':
                 return self.respond(triggers.set_voice_settings(body.get('enabled'), body.get('startPhrase'), body.get('stopPhrase')))
             if self.path == '/api/triggers/gesture':
-                return self.respond(triggers.set_gesture_settings(body.get('enabled'), body.get('startGesture'), body.get('stopGesture')))
+                return self.respond(triggers.set_gesture_settings(
+                    body.get('enabled'), body.get('startGesture'), body.get('stopGesture'), body.get('cameraIndex'),
+                ))
             if self.path == '/api/triggers/gesture/download':
                 return self.respond(triggers.DOWNLOAD_JOB.start(body.get('model')))
             if self.path == '/api/triggers/gesture/cancel':

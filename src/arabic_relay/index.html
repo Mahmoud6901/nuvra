@@ -415,6 +415,7 @@ const RELAY_EN={
  "اختار هل إيماءة اليد شغّالة ولا لأ.":"Choose whether hand gestures are on.",
  "اختار إيماءة لفتح التسجيل من القائمة.":"Choose a start gesture from the list.",
  "اختار إيماءة لإيقاف التسجيل من القائمة.":"Choose a stop gesture from the list.",
+"اختار الكاميرا من القائمة.":"Choose a camera from the list.",
  "إيماءة الإيقاف لازم تكون مختلفة عن إيماءة الفتح.":"The stop gesture must be different from the start gesture.",
  "اختار نموذج الإيماءات للتحميل.":"Choose the gesture model to download.",
  "التحميل فشل. راجع النت وجرّب تاني.":"The download failed. Check your connection and try again.",
@@ -436,6 +437,9 @@ const RELAY_EN={
  "افتح وانهي التسجيل بإيماءة اليد":"Open and finish dictation with hand gestures",
  "بيراقب الكاميرا على جهازك بس من غير حفظ أي صور، وبيقفل الكاميرا فورًا لما تطفيه.":"Watches your camera locally without saving any images, and releases the camera immediately when turned off.",
  "إيماءة الفتح":"Start gesture",
+"الكاميرا":"Camera",
+"الكاميرا الافتراضية":"Default camera",
+"كاميرا {n}":"Camera {n}",
  "إيماءة الإنهاء":"Stop gesture",
  "علامة النصر (✌️)":"Peace sign (✌️)",
  "كف مفتوح (✋)":"Open palm (✋)",
@@ -775,6 +779,7 @@ dialog p{margin-bottom:10px;color:var(--muted);font-size:14px}
    <div class="setting-block" id="gestureTriggerBlock">
     <label class="choice"><input id="gestureTriggerEnabled" type="checkbox">افتح وانهي التسجيل بإيماءة اليد</label>
     <p class="group-help" id="gestureTriggerHelp">بيراقب الكاميرا على جهازك بس من غير حفظ أي صور، وبيقفل الكاميرا فورًا لما تطفيه.</p>
+    <div class="setting"><label for="gestureCameraSelect">الكاميرا</label><select id="gestureCameraSelect"><option value="0">الكاميرا الافتراضية</option></select></div>
     <div class="setting"><label for="gestureStartSelect">إيماءة الفتح</label><select id="gestureStartSelect">
      <option value="Victory">علامة النصر (✌️)</option>
      <option value="Open_Palm">كف مفتوح (✋)</option>
@@ -1888,6 +1893,12 @@ function showTriggers(t){
  const g=t.gesture||{};
  $('gestureTriggerEnabled').checked=!!g.enabled;
  $('gestureTriggerEnabled').disabled=triggersSaving||!g.available;
+ const camSelect=$('gestureCameraSelect'),camList=Array.isArray(g.cameras)&&g.cameras.length?g.cameras:[{index:0,name:tr('الكاميرا الافتراضية')}];
+ const selectedCam=Number.isInteger(g.cameraIndex)?g.cameraIndex:0;
+ const cams=camList.some(c=>c.index===selectedCam)?camList:[...camList,{index:selectedCam,name:tr('كاميرا {n}',{n:selectedCam+1})}];
+ camSelect.innerHTML=cams.map(c=>`<option value="${c.index}">${esc(c.name||tr('كاميرا {n}',{n:c.index+1}))}</option>`).join('');
+ camSelect.value=String(selectedCam);
+ camSelect.disabled=triggersSaving||!g.available;
  if(g.startGesture)$('gestureStartSelect').value=g.startGesture;
  if(g.stopGesture)$('gestureStopSelect').value=g.stopGesture;
  $('gestureStartSelect').disabled=triggersSaving||!g.available;
@@ -1932,6 +1943,7 @@ async function saveGestureTrigger(body){
 $('voiceTriggerEnabled').addEventListener('change',()=>saveVoiceTrigger({enabled:$('voiceTriggerEnabled').checked}));
 $('voiceTriggerSave').addEventListener('click',()=>saveVoiceTrigger({startPhrase:$('voiceStartPhrase').value,stopPhrase:$('voiceStopPhrase').value}));
 $('gestureTriggerEnabled').addEventListener('change',()=>saveGestureTrigger({enabled:$('gestureTriggerEnabled').checked}));
+$('gestureCameraSelect').addEventListener('change',()=>saveGestureTrigger({cameraIndex:Number($('gestureCameraSelect').value)}));
 $('gestureStartSelect').addEventListener('change',()=>{
  const start=$('gestureStartSelect').value,stop=$('gestureStopSelect').value;
  const body={startGesture:start,...(stop===start?{stopGesture:'none'}:{})};

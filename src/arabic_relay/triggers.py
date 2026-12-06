@@ -27,6 +27,7 @@ GESTURE_MODEL = {
 
 MAX_PHRASE = 60
 MIN_PHRASE = 2
+MAX_CAMERA_INDEX = 15
 ARABIC_DIACRITICS = re.compile(r'[\u064b-\u065f\u0670\u0640]')
 PUNCTUATION = re.compile(r'[^\w\s]+', re.UNICODE)
 
@@ -105,19 +106,23 @@ def set_voice_settings(enabled=None, start_phrase=None, stop_phrase=None):
 def gesture_settings():
     start = store.get_setting('gesture_trigger_start', DEFAULT_GESTURE_START)
     stop = store.get_setting('gesture_trigger_stop', DEFAULT_GESTURE_STOP)
+    camera = store.get_setting('gesture_trigger_camera', 0)
     if start not in GESTURES:
         start = DEFAULT_GESTURE_START
     if stop not in STOP_GESTURES or stop == start:
         stop = DEFAULT_GESTURE_STOP if DEFAULT_GESTURE_STOP != start else 'none'
+    if type(camera) is not int or camera < 0 or camera > MAX_CAMERA_INDEX:
+        camera = 0
     return {
         'enabled': bool(store.get_setting('gesture_trigger_enabled', 0)),
         'startGesture': start,
         'stopGesture': stop,
+        'cameraIndex': camera,
     }
 
 
-def set_gesture_settings(enabled=None, start_gesture=None, stop_gesture=None):
-    if enabled is None and start_gesture is None and stop_gesture is None:
+def set_gesture_settings(enabled=None, start_gesture=None, stop_gesture=None, camera_index=None):
+    if enabled is None and start_gesture is None and stop_gesture is None and camera_index is None:
         raise ValueError('مافيش إعدادات لتحديثها.')
     current = gesture_settings()
     if enabled is not None:
@@ -138,11 +143,18 @@ def set_gesture_settings(enabled=None, start_gesture=None, stop_gesture=None):
         next_stop = stop_gesture
     else:
         next_stop = current['stopGesture']
+    if camera_index is not None:
+        if type(camera_index) is not int or camera_index < 0 or camera_index > MAX_CAMERA_INDEX:
+            raise ValueError('اختار الكاميرا من القائمة.')
+        next_camera = camera_index
+    else:
+        next_camera = current['cameraIndex']
     if next_stop != 'none' and next_stop == next_start:
         raise ValueError('إيماءة الإيقاف لازم تكون مختلفة عن إيماءة الفتح.')
     store.set_setting('gesture_trigger_enabled', int(next_enabled))
     store.set_setting('gesture_trigger_start', next_start)
     store.set_setting('gesture_trigger_stop', next_stop)
+    store.set_setting('gesture_trigger_camera', next_camera)
     notify_controller('gesture')
     return status()
 
@@ -300,6 +312,7 @@ def status():
             'error': gesture_runtime.get('error'),
             'choices': list(GESTURES),
             'stopChoices': list(STOP_GESTURES),
+            'cameras': gesture_trigger.list_cameras(),
             'supported': sys.platform in ('win32', 'darwin'),
         },
         'nativeDesktop': os.environ.get('ARABIC_RELAY_NATIVE') == '1',

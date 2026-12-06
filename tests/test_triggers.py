@@ -28,6 +28,7 @@ class TriggerSettings(unittest.TestCase):
             'enabled': False,
             'startGesture': triggers.DEFAULT_GESTURE_START,
             'stopGesture': triggers.DEFAULT_GESTURE_STOP,
+            'cameraIndex': 0,
         })
 
     def test_voice_settings_validation_and_persistence(self):
@@ -64,11 +65,12 @@ class TriggerSettings(unittest.TestCase):
         triggers.register_controller(controller)
         self.addCleanup(triggers.unregister_controller, controller)
 
-        triggers.set_gesture_settings(enabled=True, start_gesture='Open_Palm', stop_gesture='Thumb_Down')
+        triggers.set_gesture_settings(enabled=True, start_gesture='Open_Palm', stop_gesture='Thumb_Down', camera_index=1)
         self.assertEqual(triggers.gesture_settings(), {
             'enabled': True,
             'startGesture': 'Open_Palm',
             'stopGesture': 'Thumb_Down',
+            'cameraIndex': 1,
         })
         controller.reconfigure.assert_called_with('gesture')
 
@@ -81,6 +83,10 @@ class TriggerSettings(unittest.TestCase):
             {'start_gesture': 'Unknown'},
             {'stop_gesture': 'Unknown'},
             {'start_gesture': 'Victory', 'stop_gesture': 'Victory'},
+            {'camera_index': -1},
+            {'camera_index': 16},
+            {'camera_index': True},
+            {'camera_index': '1'},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 triggers.set_gesture_settings(**kwargs)
@@ -325,6 +331,62 @@ class GestureTriggerLogic(unittest.TestCase):
         self.assertTrue(cameras[0].closed)
         self.assertTrue(recognizers[0].closed)
         self.assertEqual(monitor.status()['state'], 'off')
+
+    def test_monitor_switches_camera_when_camera_index_changes(self):
+        state = {'enabled': True, 'startGesture': 'Victory', 'stopGesture': 'Closed_Fist', 'cameraIndex': 0}
+        opened_indices = []
+        cameras = []
+
+        class FakeCamera:
+            def __init__(self, index=0):
+                self.index = index
+                self.closed = False
+                opened_indices.append(index)
+                cameras.append(self)
+
+            def open(self):
+                pass
+
+            def read_rgb(self):
+                return True
+
+            def close(self):
+                self.closed = True
+
+        class FakeRecognizer:
+            def __init__(self, _path):
+                pass
+
+            def open(self):
+                pass
+
+            def recognize(self, _frame):
+                return False, []
+
+            def close(self):
+                pass
+
+        monitor = gesture_trigger.GestureTriggerMonitor(
+            lambda: dict(state),
+            lambda: Path('gesture_recognizer.task'),
+            lambda: False,
+            lambda: None,
+            lambda: None,
+            camera_factory=FakeCamera,
+            recognizer_factory=FakeRecognizer,
+        )
+        monitor.step()
+        self.assertEqual(opened_indices, [0])
+        self.assertFalse(cameras[0].closed)
+
+        # Switching to external camera (index 1) closes camera 0 and opens camera 1.
+        state['cameraIndex'] = 1
+        monitor.step()
+        self.assertTrue(cameras[0].closed)
+        self.assertEqual(opened_indices, [0, 1])
+        self.assertFalse(cameras[1].closed)
+        monitor.stop()
+        self.assertTrue(cameras[1].closed)
 
 
 class QuickCaptureAndRoutes(unittest.TestCase):

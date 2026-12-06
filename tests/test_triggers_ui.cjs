@@ -8,7 +8,7 @@ const {boot,flush}=require('./test_translation_ui.cjs');
  let triggerPayload={
   nativeDesktop:true,
   voice:{enabled:false,startPhrase:'Hey Nuvra',stopPhrase:'Send Nuvra',available:true,state:'off',error:null},
-  gesture:{enabled:false,startGesture:'Victory',stopGesture:'Closed_Fist',available:true,modelReady:false,modelMb:8.4,download:{state:'idle',done:0,total:8373440,error:null},state:'off',error:null},
+  gesture:{enabled:false,startGesture:'Victory',stopGesture:'Closed_Fist',cameraIndex:0,cameras:[{index:0,name:'Built-in Camera'},{index:1,name:'External 2K Camera'}],available:true,modelReady:false,modelMb:8.4,download:{state:'idle',done:0,total:8373440,error:null},state:'off',error:null},
  };
  const app=boot({status:{nativeDesktop:true},language:'en'});
  const origFetch=app.context.fetch;
@@ -64,6 +64,14 @@ const {boot,flush}=require('./test_translation_ui.cjs');
  await n.get('gestureTriggerEnabled').listeners.change();
  await flush();
  assert.equal(n.get('gestureTriggerStatus').textContent,'On · watching the camera for hand gestures');
+
+ // Switch to external camera (index 1) and verify it posts cameraIndex: 1.
+ assert.ok(n.get('gestureCameraSelect').innerHTML.includes('External 2K Camera'));
+ n.get('gestureCameraSelect').value='1';
+ await n.get('gestureCameraSelect').listeners.change();
+ await flush();
+ assert.deepEqual(app.posted('/api/triggers/gesture').at(-1).body,{cameraIndex:1});
+ assert.equal(n.get('gestureCameraSelect').value,'1');
 
  n.get('gestureStopSelect').value='Victory';
  await n.get('gestureStopSelect').listeners.change();
