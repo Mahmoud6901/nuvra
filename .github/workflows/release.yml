@@ -59,6 +59,7 @@ jobs:
           node tests/test_incremental_ui.cjs --quick --gemini
           node tests/test_incremental_ui.cjs --quick --gemini --inline
           node tests/test_vocabulary_ui.cjs
+          node tests/test_triggers_ui.cjs
           node tests/test_voice.cjs --quick
       - name: Inno Setup
         run: |

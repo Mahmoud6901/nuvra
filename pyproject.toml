@@ -13,7 +13,7 @@ requires-python = ">=3.12"
 dependencies = [
     "faster-whisper==1.2.1", "av>=11,<17", "pywebview>=5", "cryptography>=43",
     "websockets>=15,<18",  # Gemini live dictation
-    "mediapipe>=0.10.30",  # local hand gesture trigger (includes opencv-contrib-python)
+    "mediapipe>=0.10.30; sys_platform == 'win32' or (sys_platform == 'darwin' and platform_machine == 'arm64')",  # local hand gesture trigger (no Intel macOS wheel)
     "PyAudioWPatch==0.2.12.9; sys_platform == 'win32'",
     "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
