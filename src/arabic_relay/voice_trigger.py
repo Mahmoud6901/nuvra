@@ -15,22 +15,34 @@ from . import triggers
 SAMPLE_RATE = 16000
 FRAME_SAMPLES = 512           # 32 ms at 16 kHz (Silero VAD native frame size)
 CONTEXT_SAMPLES = 64          # Silero VAD v6 context prefix
-SPEECH_THRESHOLD = 0.50       # VAD probability to start speech
-SILENCE_THRESHOLD = 0.35      # VAD probability hysteresis to end speech
+SPEECH_THRESHOLD = 0.45       # VAD probability to start speech (catches softer lapel mic starts)
+SILENCE_THRESHOLD = 0.30      # VAD probability hysteresis to end speech
 MIN_START_FRAMES = 2          # 64 ms consecutive speech ignores clicks/pops
-PRE_ROLL_FRAMES = 8           # ~256 ms pre-roll preserves initial consonants
+PRE_ROLL_FRAMES = 10          # ~320 ms pre-roll preserves initial consonants after NR gates
 SILENCE_END_FRAMES = 14       # ~448 ms silence closes a speech burst
-MIN_SPEECH_SECONDS = 0.30
+MIN_SPEECH_SECONDS = 0.25
 MAX_TAIL_SECONDS = 3.2        # rolling window keeps only the last ~3.2s before a pause
-MIN_RMS = 0.008               # rejects near-silence / static hum before Whisper
-MAX_NO_SPEECH_PROB = 0.65
-MIN_AVG_LOGPROB = -1.25
-MIN_CONFIDENCE = 0.35
+MIN_RMS = 0.004               # rejects near-silence / static hum while allowing quieter lapel mics
+MAX_NO_SPEECH_PROB = 0.75
+MIN_AVG_LOGPROB = -1.65
+MIN_CONFIDENCE = 0.25
 MAX_EXTRA_OPEN_WORDS = 2
 COOLDOWN_SECONDS = 2.0
 RETRY_BACKOFF_SECONDS = 5.0
 STREAM_STALL_SECONDS = 6.0
+ZERO_SIGNAL_WARN_SECONDS = 5.0
+ZERO_SIGNAL_WARNING = 'الميكروفون ما بيبعتش صوت دلوقتي. راجع زر الكتم أو مستوى الميكروفون.'
 ARABIC_LETTER = re.compile(r'[\u0621-\u064a]')
+LATIN_LETTER = re.compile(r'[A-Za-z]')
+_REPEATED_CHAR = re.compile(r'(.)\1+')
+_WORD_HOMOPHONES = (
+    frozenset({'hey', 'hay', 'ay', 'eh'}),
+    frozenset({'hi', 'high'}),
+    frozenset({'bye', 'by', 'buy', 'bi'}),
+    frozenset({'ok', 'okay'}),
+    frozenset({'send', 'sent'}),
+    frozenset({'stop', 'stopped'}),
+)
 
 
 class VoiceTriggerError(RuntimeError):
@@ -120,16 +132,124 @@ def list_microphones():
     return []
 
 
-def _whole_phrase_present(text_norm, phrase_norm):
-    if not text_norm or not phrase_norm:
+def infer_phrase_language(phrases):
+    """Pin Whisper language from the active phrase script so <1s clips are never misdetected into another script."""
+    text = ' '.join(p.strip() for p in phrases if isinstance(p, str) and p.strip())
+    if not text:
+        return None
+    has_arabic = bool(ARABIC_LETTER.search(text))
+    has_latin = bool(LATIN_LETTER.search(text))
+    if has_latin and not has_arabic:
+        return 'en'
+    if has_arabic and not has_latin:
+        return 'ar'
+    return None
+
+
+def _levenshtein(a, b, limit=2):
+    """Bounded Levenshtein edit distance; returns limit + 1 when distance exceeds limit."""
+    if a == b:
+        return 0
+    la, lb = len(a), len(b)
+    if abs(la - lb) > limit:
+        return limit + 1
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    prev = list(range(lb + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i] + [0] * lb
+        row_min = i
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            val = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            curr[j] = val
+            if val < row_min:
+                row_min = val
+        if row_min > limit:
+            return limit + 1
+        prev = curr
+    return prev[lb]
+
+
+def _phonetic_key(word):
+    """Fold common whisper-tiny English phonetic confusions (v/f, o/u, double vowels) for wake-word matching."""
+    if not word:
+        return ''
+    if not word.isascii():
+        return _REPEATED_CHAR.sub(r'\1', word)
+    s = word.lower()
+    s = s.replace('ph', 'f').replace('ck', 'k').replace('qu', 'ku').replace('q', 'k')
+    s = s.replace('v', 'f').replace('z', 's').replace('w', 'u').replace('y', 'i').replace('o', 'u')
+    return _REPEATED_CHAR.sub(r'\1', s)
+
+
+def _words_similar(heard_word, target_word):
+    """Constrained phonetic/edit-distance match for one normalized token."""
+    if not heard_word or not target_word:
         return False
-    return text_norm == phrase_norm or f' {phrase_norm} ' in f' {text_norm} '
+    if heard_word == target_word:
+        return True
+    for group in _WORD_HOMOPHONES:
+        if heard_word in group and target_word in group:
+            return True
+    # Keep short 2-3 letter words strict (exact or explicit homophones only) to prevent cross-phrase false triggers.
+    if len(target_word) <= 3 or len(heard_word) < 3:
+        return False
+    if _levenshtein(heard_word, target_word, limit=1) <= 1:
+        return True
+    if len(target_word) >= 5 and target_word.isascii() and heard_word.isascii():
+        pk_h = _phonetic_key(heard_word)
+        pk_t = _phonetic_key(target_word)
+        if pk_h and pk_t and pk_h[0] == pk_t[0] and _levenshtein(pk_h, pk_t, limit=1) <= 1:
+            return True
+    return False
+
+
+def _window_matches(window_words, target_words):
+    """True when a contiguous window of heard words matches the target phrase (with 1-split/merge tolerance)."""
+    if not window_words or not target_words:
+        return False
+    if len(window_words) == len(target_words):
+        return all(_words_similar(h, t) for h, t in zip(window_words, target_words))
+    # Tolerate one word split or merge on multi-word phrases (e.g. 'Hey Nu Vra', 'HeyNuvra', 'يانوفرا').
+    if len(target_words) >= 2 and abs(len(window_words) - len(target_words)) == 1:
+        h_join = ''.join(window_words)
+        t_join = ''.join(target_words)
+        if len(t_join) >= 6:
+            pk_h = _phonetic_key(h_join)
+            pk_t = _phonetic_key(t_join)
+            if pk_h and pk_t and pk_h[0] == pk_t[0] and _levenshtein(pk_h, pk_t, limit=1) <= 1:
+                return True
+    return False
+
+
+def _candidate_window_sizes(target_count, heard_count):
+    sizes = [target_count]
+    if target_count >= 2:
+        sizes.extend((target_count + 1, target_count - 1))
+    return [n for n in sizes if 1 <= n <= heard_count]
+
+
+def _phrase_present(heard_words, phrase_words):
+    if not heard_words or not phrase_words:
+        return False
+    n_heard = len(heard_words)
+    for w_len in _candidate_window_sizes(len(phrase_words), n_heard):
+        for start in range(n_heard - w_len + 1):
+            if _window_matches(heard_words[start:start + w_len], phrase_words):
+                return True
+    return False
 
 
 def _ends_with_phrase(heard_words, phrase_words):
-    if not heard_words or not phrase_words or len(heard_words) < len(phrase_words):
+    if not heard_words or not phrase_words:
         return False
-    return heard_words[-len(phrase_words):] == phrase_words
+    for w_len in _candidate_window_sizes(len(phrase_words), len(heard_words)):
+        if _window_matches(heard_words[-w_len:], phrase_words):
+            return True
+    return False
 
 
 def match_phrase(heard, start_phrase, stop_phrase, pill_open, confidence=1.0, min_confidence=MIN_CONFIDENCE):
@@ -148,7 +268,7 @@ def match_phrase(heard, start_phrase, stop_phrase, pill_open, confidence=1.0, mi
         # Require a short utterance when opening so passing mentions in long speech never falsely open the pill.
         if len(heard_words) > len(start_words) + MAX_EXTRA_OPEN_WORDS:
             return None
-        return 'open' if _whole_phrase_present(heard_norm, start_norm) else None
+        return 'open' if _phrase_present(heard_words, start_words) else None
     stop_norm = triggers.normalize_phrase(stop_phrase)
     stop_words = stop_norm.split()
     # Require the stop phrase at the end of the utterance so mid-sentence mentions never cut off dictation.
@@ -166,13 +286,15 @@ def strip_trailing_phrase(text, phrase):
         return text
     phrase_words = phrase_norm.split()
     tokens = list(re.finditer(r'\S+', text))
-    if len(tokens) < len(phrase_words):
+    if not tokens:
         return text
-    tail_text = ' '.join(tok.group(0) for tok in tokens[-len(phrase_words):])
-    if triggers.normalize_phrase(tail_text) != phrase_norm:
-        return text
-    cut = tokens[-len(phrase_words)].start()
-    return text[:cut].rstrip(' \t\r\n,\u060c.;:!?\u061f-')
+    for w_len in _candidate_window_sizes(len(phrase_words), len(tokens)):
+        tail_words = [triggers.normalize_phrase(tok.group(0)) for tok in tokens[-w_len:]]
+        tail_words = [w for w in tail_words if w]
+        if _window_matches(tail_words, phrase_words):
+            cut = tokens[-w_len].start()
+            return text[:cut].rstrip(' \t\r\n,\u060c.;:!?\u061f-')
+    return text
 
 
 class SpeechBurstDetector:
@@ -309,6 +431,7 @@ class WhisperTinyRecognizer:
     def __init__(self, model_path):
         self.model_path = str(model_path)
         self.model = None
+        self.last_stats = {}
 
     def open(self):
         from faster_whisper import WhisperModel
@@ -323,15 +446,17 @@ class WhisperTinyRecognizer:
     def transcribe(self, audio, phrases=()):
         """Return (text, confidence) for a 16 kHz mono float32 clip."""
         if self.model is None or audio is None or len(audio) == 0:
+            self.last_stats = {}
             return '', 0.0
-        # Auto-detect language so Arabic dictation transcribes as Arabic rather than being forced into English.
-        # Only hint with an initial prompt when phrases are configured, and gate strictly on no_speech_prob & logprob.
+        # Pin Whisper's language to the active phrase script (e.g. 'en' for Latin phrases, 'ar' for Arabic)
+        # so short <1s wake/stop clips are never misdetected into another script.
         clean_phrases = [p.strip() for p in phrases if isinstance(p, str) and p.strip()]
-        prompt = ', '.join(clean_phrases) if clean_phrases else None
-        segments, _info = self.model.transcribe(
+        language = infer_phrase_language(clean_phrases)
+        prompt = (', '.join(clean_phrases) + '.') if clean_phrases else None
+        segments, info = self.model.transcribe(
             audio,
-            language=None,
-            beam_size=1,
+            language=language,
+            beam_size=2,
             best_of=1,
             temperature=0.0,
             condition_on_previous_text=False,
@@ -341,15 +466,30 @@ class WhisperTinyRecognizer:
         )
         texts = []
         worst_no_speech = 0.0
+        best_logprob = None
+        max_no_speech_seen = 0.0
+        dropped = 0
         for seg in segments:
             no_speech = float(getattr(seg, 'no_speech_prob', 0.0) or 0.0)
             avg_logprob = float(getattr(seg, 'avg_logprob', 0.0) or 0.0)
+            max_no_speech_seen = max(max_no_speech_seen, no_speech)
+            best_logprob = avg_logprob if best_logprob is None else max(best_logprob, avg_logprob)
             if no_speech > MAX_NO_SPEECH_PROB or avg_logprob < MIN_AVG_LOGPROB:
+                dropped += 1
                 continue
             piece = (getattr(seg, 'text', '') or '').strip()
             if piece:
                 texts.append(piece)
                 worst_no_speech = max(worst_no_speech, no_speech)
+        self.last_stats = {
+            'language': getattr(info, 'language', None) or language or '',
+            'language_prob': float(getattr(info, 'language_probability', 0.0) or 0.0),
+            'forced_language': language or 'auto',
+            'avg_logprob': best_logprob,
+            'no_speech_prob': max_no_speech_seen,
+            'kept': len(texts),
+            'dropped': dropped,
+        }
         if not texts:
             return '', 0.0
         confidence = max(0.0, min(1.0, 1.0 - worst_no_speech))
@@ -359,14 +499,93 @@ class WhisperTinyRecognizer:
         self.model = None
 
 
+def _downmix_to_mono(raw, channels):
+    """Convert interleaved float32 samples to mono without halving single-channel lapel or safety-track mics."""
+    import numpy as np
+    if channels <= 1:
+        return np.ascontiguousarray(raw, dtype=np.float32)
+    frames = raw.reshape(-1, channels)
+    if frames.shape[0] == 0:
+        return np.empty(0, dtype=np.float32)
+    rms = np.sqrt(np.mean(frames * frames, axis=0))
+    peak_ch = int(np.argmax(rms))
+    max_rms = float(rms[peak_ch])
+    if max_rms <= 0.0:
+        return np.zeros(frames.shape[0], dtype=np.float32)
+    if float(np.min(rms)) < 0.25 * max_rms:
+        return np.ascontiguousarray(frames[:, peak_ch], dtype=np.float32)
+    return np.ascontiguousarray(frames.mean(axis=1), dtype=np.float32)
+
+
+def _lowpass_kernel(source_rate, target_rate=SAMPLE_RATE, taps=19):
+    """Hamming-windowed sinc FIR anti-aliasing low-pass kernel for downsampling to target_rate."""
+    import numpy as np
+    if source_rate <= target_rate:
+        return None
+    cutoff = 0.45 * target_rate / float(source_rate)
+    n = np.arange(taps, dtype=np.float64) - (taps - 1) / 2.0
+    sinc = 2.0 * cutoff * np.sinc(2.0 * cutoff * n)
+    kernel = sinc * np.hamming(taps)
+    kernel /= np.sum(kernel)
+    return kernel.astype(np.float32)
+
+
+class _StreamingResampler:
+    """Anti-aliased stateful mono float32 resampler to 16 kHz (zero edge clicks across callbacks)."""
+
+    def __init__(self, source_rate, target_rate=SAMPLE_RATE):
+        import numpy as np
+        self.source_rate = int(source_rate)
+        self.target_rate = int(target_rate)
+        self._kernel = _lowpass_kernel(self.source_rate, self.target_rate)
+        self._factor = (
+            self.source_rate // self.target_rate
+            if self.source_rate > self.target_rate and self.source_rate % self.target_rate == 0
+            else None
+        )
+        self._filter_tail = np.empty(0, dtype=np.float32)
+        self._phase_tail = np.empty(0, dtype=np.float32)
+
+    def process(self, mono_f32):
+        import numpy as np
+        if not mono_f32.size or self.source_rate == self.target_rate:
+            return np.ascontiguousarray(mono_f32, dtype=np.float32)
+        samples = np.asarray(mono_f32, dtype=np.float32)
+        if self._kernel is not None:
+            taps = self._kernel.size
+            if self._filter_tail.size == 0:
+                self._filter_tail = np.zeros(taps - 1, dtype=np.float32)
+            padded = np.concatenate([self._filter_tail, samples])
+            filtered = np.convolve(padded, self._kernel, mode='valid').astype(np.float32, copy=False)
+            self._filter_tail = padded[-(taps - 1):].copy()
+        else:
+            filtered = samples
+        if self._factor is not None:
+            combined = np.concatenate([self._phase_tail, filtered]) if self._phase_tail.size else filtered
+            usable = (combined.size // self._factor) * self._factor
+            self._phase_tail = combined[usable:].copy() if usable < combined.size else np.empty(0, dtype=np.float32)
+            if usable == 0:
+                return np.empty(0, dtype=np.float32)
+            return np.ascontiguousarray(combined[:usable:self._factor], dtype=np.float32)
+        out_len = max(1, int(round(filtered.size * self.target_rate / float(self.source_rate))))
+        src_x = np.linspace(0.0, filtered.size - 1, num=out_len, dtype=np.float64)
+        return np.interp(src_x, np.arange(filtered.size, dtype=np.float64), filtered).astype(np.float32, copy=False)
+
+
 def _resample_mono_16k(mono_f32, source_rate):
-    """Fast mono float32 resampler to 16 kHz using linear interpolation (zero external state)."""
+    """Anti-aliased mono float32 resampler to 16 kHz."""
     import numpy as np
     if not mono_f32.size or source_rate == SAMPLE_RATE:
         return np.ascontiguousarray(mono_f32, dtype=np.float32)
-    out_len = max(1, int(round(mono_f32.size * SAMPLE_RATE / float(source_rate))))
-    src_x = np.linspace(0.0, mono_f32.size - 1, num=out_len, dtype=np.float64)
-    return np.interp(src_x, np.arange(mono_f32.size, dtype=np.float64), mono_f32).astype(np.float32, copy=False)
+    samples = np.asarray(mono_f32, dtype=np.float32)
+    kernel = _lowpass_kernel(source_rate, SAMPLE_RATE)
+    if kernel is not None and samples.size >= kernel.size:
+        samples = np.convolve(samples, kernel, mode='same').astype(np.float32, copy=False)
+    if source_rate > SAMPLE_RATE and source_rate % SAMPLE_RATE == 0:
+        return np.ascontiguousarray(samples[::(source_rate // SAMPLE_RATE)], dtype=np.float32)
+    out_len = max(1, int(round(samples.size * SAMPLE_RATE / float(source_rate))))
+    src_x = np.linspace(0.0, samples.size - 1, num=out_len, dtype=np.float64)
+    return np.interp(src_x, np.arange(samples.size, dtype=np.float64), samples).astype(np.float32, copy=False)
 
 
 class WindowsMicStream:
@@ -405,15 +624,14 @@ class WindowsMicStream:
             info = self._pick_device(pa, audio)
             self._channels = max(1, min(2, int(info.get('maxInputChannels', 1))))
             self._rate = max(8000, int(round(float(info.get('defaultSampleRate', 48000)))))
+            self._resampler = _StreamingResampler(self._rate, SAMPLE_RATE)
             self._pending = np.empty(0, dtype=np.float32)
             chunk = max(256, int(round(self._rate * FRAME_SAMPLES / SAMPLE_RATE)))
 
             def callback(in_data, _frame_count, _time_info, _status):
                 try:
                     raw = np.frombuffer(in_data, dtype=np.float32)
-                    if self._channels > 1:
-                        raw = raw.reshape(-1, self._channels).mean(axis=1)
-                    mono = _resample_mono_16k(raw, self._rate)
+                    mono = self._resampler.process(_downmix_to_mono(raw, self._channels))
                     buf = np.concatenate([self._pending, mono]) if self._pending.size else mono
                     pos = 0
                     total = buf.size
@@ -489,6 +707,7 @@ class MacOSMicStream:
         node = engine.inputNode()
         fmt = node.outputFormatForBus_(0)
         rate = max(8000, int(round(float(fmt.sampleRate() or 48000))))
+        resampler = _StreamingResampler(rate, SAMPLE_RATE)
         self._pending = np.empty(0, dtype=np.float32)
 
         def tap(pcm_buffer, _when):
@@ -500,7 +719,7 @@ class MacOSMicStream:
                 if not channel_data:
                     return
                 mono = np.ctypeslib.as_array(channel_data[0], shape=(length,)).astype(np.float32, copy=True)
-                mono = _resample_mono_16k(mono, rate)
+                mono = resampler.process(mono)
                 buf = np.concatenate([self._pending, mono]) if self._pending.size else mono
                 pos = 0
                 total = buf.size
@@ -574,6 +793,10 @@ class LocalWhisperVoiceBackend:
         self._recognizer = None
         self._thread = None
         self._last_frame_at = 0.0
+        self.warning = None
+        self._seen_signal = False
+        self._zero_frames = 0
+        self._zero_warn_frames = max(1, int(round(ZERO_SIGNAL_WARN_SECONDS * SAMPLE_RATE / FRAME_SAMPLES)))
 
     def _enqueue(self, frame):
         if self._stopped.is_set():
@@ -593,6 +816,9 @@ class LocalWhisperVoiceBackend:
 
     def start(self):
         self._stopped.clear()
+        self.warning = None
+        self._seen_signal = False
+        self._zero_frames = 0
         vad = self.vad_factory()
         recognizer = self.recognizer_factory(self.model_path)
         mic = self.mic_factory(self.mic_name, self._enqueue)
@@ -613,6 +839,7 @@ class LocalWhisperVoiceBackend:
         self._thread.start()
 
     def _run(self):
+        import numpy as np
         try:
             while not self._stopped.is_set():
                 try:
@@ -627,6 +854,16 @@ class LocalWhisperVoiceBackend:
                     continue
                 if frame is None:
                     return
+                if not self._seen_signal:
+                    peak = float(np.max(np.abs(frame))) if len(frame) else 0.0
+                    if peak > 0.0:
+                        self._seen_signal = True
+                        self.warning = None
+                    else:
+                        self._zero_frames += 1
+                        if self._zero_frames == self._zero_warn_frames:
+                            self.warning = ZERO_SIGNAL_WARNING
+                            logging.warning('Voice trigger mic is producing pure digital silence (check mute/transmitter/input level)')
                 start_phrase, stop_phrase = self.get_phrases()
                 pill_open = bool(self.is_pill_open())
                 # If pill is open and no stop phrase is configured, skip VAD/Whisper completely.
@@ -639,8 +876,23 @@ class LocalWhisperVoiceBackend:
                     continue
                 active_phrases = (stop_phrase,) if pill_open else (start_phrase,)
                 text, confidence = self._recognizer.transcribe(clip, phrases=active_phrases)
-                if text:
-                    self.on_phrase(text, confidence)
+                matched = bool(self.on_phrase(text, confidence)) if text else False
+                stats = getattr(self._recognizer, 'last_stats', None) or {}
+                clip_rms = float(math.sqrt(float(np.mean(clip * clip)))) if len(clip) else 0.0
+                logprob = stats.get('avg_logprob')
+                logprob_str = f'{logprob:.2f}' if isinstance(logprob, (int, float)) else 'n/a'
+                logging.info(
+                    'Voice burst evaluated (mode=%s, dur=%.2fs, rms=%.4f, lang=%s[%s], logprob=%s, no_speech=%.2f, kept=%d, matched=%s)',
+                    'stop' if pill_open else 'open',
+                    len(clip) / float(SAMPLE_RATE),
+                    clip_rms,
+                    stats.get('language') or '?',
+                    stats.get('forced_language') or 'auto',
+                    logprob_str,
+                    float(stats.get('no_speech_prob', 0.0) or 0.0),
+                    int(stats.get('kept', 0) or 0),
+                    'yes' if matched else 'no',
+                )
         except Exception:
             if not self._stopped.is_set():
                 logging.exception('Voice trigger worker failed')
@@ -717,7 +969,10 @@ class VoiceTriggerMonitor:
 
     def status(self):
         with self.lock:
-            return {'state': self.state, 'error': self.error}
+            error = self.error
+            if error is None and self.state == 'listening' and self.backend is not None:
+                error = getattr(self.backend, 'warning', None)
+            return {'state': self.state, 'error': error}
 
     def _set_state(self, state, error=None):
         with self.lock:

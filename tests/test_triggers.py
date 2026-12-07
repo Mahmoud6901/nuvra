@@ -184,8 +184,150 @@ class VoiceTriggerLogic(unittest.TestCase):
 
     def test_strip_trailing_phrase(self):
         self.assertEqual(voice_trigger.strip_trailing_phrase('Fix the login bug. Send Nuvra!', 'Send Nuvra'), 'Fix the login bug')
+        self.assertEqual(voice_trigger.strip_trailing_phrase('Fix the login bug. By Nova!', 'Bye Nuvra'), 'Fix the login bug')
         self.assertEqual(voice_trigger.strip_trailing_phrase('Send Nuvra is the phrase', 'Send Nuvra'), 'Send Nuvra is the phrase')
         self.assertEqual(voice_trigger.strip_trailing_phrase('صلّح المشكلة، خلاص نوفرا', 'خلاص نوفرا'), 'صلّح المشكلة')
+
+    def test_infer_phrase_language_pins_script(self):
+        self.assertEqual(voice_trigger.infer_phrase_language(('Hey Nuvra',)), 'en')
+        self.assertEqual(voice_trigger.infer_phrase_language(('Bye Nuvra',)), 'en')
+        self.assertEqual(voice_trigger.infer_phrase_language(('يا نوفرا',)), 'ar')
+        self.assertIsNone(voice_trigger.infer_phrase_language(('Hey نوفرا',)))
+        self.assertIsNone(voice_trigger.infer_phrase_language(()))
+
+    def test_fuzzy_phonetic_matching_and_false_positive_guards(self):
+        # Common whisper-tiny misspellings & homophones of 'Hey Nuvra' and 'Bye Nuvra'.
+        for heard in ('Hey Nova!', 'Hey Nufra', 'Hey Novra', 'Hey Nura', 'Hey New Vra', 'HeyNuvra', 'Hay Nuvra'):
+            with self.subTest(open_heard=heard):
+                self.assertEqual(
+                    voice_trigger.match_phrase(heard, 'Hey Nuvra', 'Bye Nuvra', pill_open=False, confidence=0.8),
+                    'open',
+                )
+        for heard in ('please fix this by nuvra', 'please fix this buy nova', 'bye nufra', 'please send this sent nuvra'):
+            stop = 'Send Nuvra' if 'sent' in heard else 'Bye Nuvra'
+            with self.subTest(stop_heard=heard):
+                self.assertEqual(
+                    voice_trigger.match_phrase(heard, 'Hey Nuvra', stop, pill_open=True, confidence=0.8),
+                    'stop',
+                )
+        # Arabic merge/single-char drift.
+        self.assertEqual(voice_trigger.match_phrase('يانوفرا', 'يا نوفرا', 'خلاص نوفرا', pill_open=False, confidence=0.8), 'open')
+        self.assertEqual(voice_trigger.match_phrase('ابعت كلامي خلاص نوفره', 'يا نوفرا', 'خلاص نوفرا', pill_open=True, confidence=0.8), 'stop')
+
+        # False-positive guards: unrelated words, cross-phrase confusion, long sentences, and mid-sentence stops must reject.
+        for heard in ('Hey Never', 'Hey Normal', 'Hey Number', 'Hey Over', 'Say Nuvra', 'Day Nuvra', 'Bye Nuvra',
+                      'I told him Hey Nova yesterday at work'):
+            with self.subTest(reject_open=heard):
+                self.assertIsNone(voice_trigger.match_phrase(heard, 'Hey Nuvra', 'Bye Nuvra', pill_open=False, confidence=0.95))
+        for heard in ('Hey Nuvra', 'my nuvra', 'do not say by nuvra yet', 'please fix this bye never'):
+            with self.subTest(reject_stop=heard):
+                self.assertIsNone(voice_trigger.match_phrase(heard, 'Hey Nuvra', 'Bye Nuvra', pill_open=True, confidence=0.95))
+
+    def test_downmix_and_antialiased_resampler_preserve_lapel_signal(self):
+        import numpy as np
+        # Single-channel lapel mic (ch0 active, ch1 silent) must keep full amplitude instead of halving.
+        t = np.arange(4800, dtype=np.float32) / 48000.0
+        tone_1k = 0.5 * np.sin(2.0 * np.pi * 1000.0 * t).astype(np.float32)
+        interleaved_mono_in_stereo = np.column_stack([tone_1k, np.zeros_like(tone_1k)]).ravel()
+        mono = voice_trigger._downmix_to_mono(interleaved_mono_in_stereo, 2)
+        self.assertAlmostEqual(float(np.max(np.abs(mono))), 0.5, places=3)
+
+        # Dual-mono (both channels identical) stays at full amplitude.
+        interleaved_dual = np.column_stack([tone_1k, tone_1k]).ravel()
+        dual = voice_trigger._downmix_to_mono(interleaved_dual, 2)
+        self.assertAlmostEqual(float(np.max(np.abs(dual))), 0.5, places=3)
+
+        # Anti-aliased 48 kHz -> 16 kHz streaming resampler preserves 1 kHz speech and attenuates 15 kHz aliasing tone.
+        resampler_speech = voice_trigger._StreamingResampler(48000, 16000)
+        chunks_speech = [resampler_speech.process(tone_1k[i:i + 1536]) for i in range(0, len(tone_1k), 1536)]
+        out_speech = np.concatenate(chunks_speech)
+        self.assertEqual(len(out_speech), len(tone_1k) // 3)
+        speech_rms = float(np.sqrt(np.mean(out_speech[20:] ** 2)))
+
+        tone_15k = 0.5 * np.sin(2.0 * np.pi * 15000.0 * t).astype(np.float32)
+        resampler_alias = voice_trigger._StreamingResampler(48000, 16000)
+        out_alias = np.concatenate([resampler_alias.process(tone_15k[i:i + 1536]) for i in range(0, len(tone_15k), 1536)])
+        alias_rms = float(np.sqrt(np.mean(out_alias[20:] ** 2)))
+        self.assertGreater(speech_rms, 0.30)
+        self.assertLess(alias_rms, speech_rms * 0.05)
+
+    def test_whisper_recognizer_pins_language_and_records_privacy_safe_stats(self):
+        import numpy as np
+        rec = voice_trigger.WhisperTinyRecognizer('fake-model')
+        captured_calls = []
+
+        class FakeSeg:
+            text = 'Hey Nuvra'
+            no_speech_prob = 0.1
+            avg_logprob = -0.8
+
+        class FakeInfo:
+            language = 'en'
+            language_probability = 1.0
+
+        class FakeModel:
+            def transcribe(self, _audio, **kwargs):
+                captured_calls.append(kwargs)
+                return [FakeSeg()], FakeInfo()
+
+        rec.model = FakeModel()
+        text, conf = rec.transcribe(np.ones(8000, dtype=np.float32) * 0.1, phrases=('Hey Nuvra',))
+        self.assertEqual(text, 'Hey Nuvra')
+        self.assertAlmostEqual(conf, 0.9, places=2)
+        self.assertEqual(captured_calls[-1]['language'], 'en')
+        self.assertEqual(captured_calls[-1]['beam_size'], 2)
+        self.assertEqual(rec.last_stats['forced_language'], 'en')
+        self.assertNotIn('text', rec.last_stats)
+
+        rec.transcribe(np.ones(8000, dtype=np.float32) * 0.1, phrases=('يا نوفرا',))
+        self.assertEqual(captured_calls[-1]['language'], 'ar')
+
+    def test_backend_surfaces_zero_signal_warning_until_audio_arrives(self):
+        import numpy as np
+        import time
+
+        class FakeMic:
+            def __init__(self, _name, on_frame):
+                self.on_frame = on_frame
+            def open(self): pass
+            def is_active(self): return True
+            def close(self): pass
+
+        class FakeVad:
+            def open(self): pass
+            def prob(self, _frame): return 0.0
+            def close(self): pass
+
+        class FakeRec:
+            def __init__(self, _path): pass
+            def open(self): pass
+            def transcribe(self, _clip, phrases=()): return '', 0.0
+            def close(self): pass
+
+        backend = voice_trigger.LocalWhisperVoiceBackend(
+            'fake', 'BOYA', lambda: ('Hey Nuvra', 'Bye Nuvra'), lambda: False,
+            lambda _t, _c: False, lambda _e: None,
+            mic_factory=FakeMic, vad_factory=FakeVad, recognizer_factory=FakeRec,
+        )
+        backend._zero_warn_frames = 3
+        backend.start()
+        try:
+            zero = np.zeros(voice_trigger.FRAME_SAMPLES, dtype=np.float32)
+            for _ in range(4):
+                backend._enqueue(zero)
+            deadline = time.monotonic() + 2.0
+            while backend.warning is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(backend.warning, voice_trigger.ZERO_SIGNAL_WARNING)
+
+            # Once non-zero signal arrives, warning clears immediately.
+            backend._enqueue(np.full(voice_trigger.FRAME_SAMPLES, 0.05, dtype=np.float32))
+            deadline = time.monotonic() + 2.0
+            while backend.warning is not None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertIsNone(backend.warning)
+        finally:
+            backend.stop()
 
     def test_monitor_lifecycle_needs_model_mic_switch_pause_and_recovery(self):
         now = [100.0]
