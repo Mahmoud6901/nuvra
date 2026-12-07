@@ -97,7 +97,7 @@ class GeminiLiveTests(unittest.TestCase):
         self.assertTrue(all(0 < len(frame) <= 3200 for frame in decoded))
         self.assertEqual(b''.join(decoded), self.pcm)
 
-    def test_preview_without_a_final_never_becomes_output(self):
+    def test_preview_is_kept_when_the_final_never_arrives(self):
         socket = Socket()
         job, _ = self.job(socket)
         job.append(0, self.pcm)
@@ -105,8 +105,8 @@ class GeminiLiveTests(unittest.TestCase):
         self.assertNotIn('customVocabulary', socket.messages[0]['setup']['inputAudioTranscription'])
         socket.publish(interimInputTranscription={'text': 'كلام لسه بيتغير'})
         self.preview(job, 'كلام لسه بيتغير')
-        with patch.object(live, 'FINAL_TIMEOUT', .1), self.assertRaisesRegex(ValueError, live.NO_FINAL):
-            self.finish(job)
+        with patch.object(live, 'FINAL_TIMEOUT', .1):
+            self.assertEqual(self.finish(job), 'كلام لسه بيتغير')
 
     def test_socket_lost_while_paused_reopens_when_finished(self):
         first, second = Socket(), Socket(self.final)

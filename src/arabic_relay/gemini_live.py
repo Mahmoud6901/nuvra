@@ -2,8 +2,8 @@
 
 Used only while the user has chosen Gemini for dictation and saved their own API key. Each stretch of speech between
 pauses is one activity in its own session. While the user speaks the server sends interim previews, each
-replacing the one before; they are shown and never used as text. The transcript is only what arrives as final
-inputTranscription. The model need not say that the turn is complete, so a final after activityEnd followed by a short
+replacing the one before. The transcript is what arrives as final inputTranscription; only when the final never
+arrives is the latest preview kept, so the words are not lost. The model need not say that the turn is complete, so a final after activityEnd followed by a short
 quiet moment finalizes the activity.
 
 Recordings stop at five minutes, half of the ten minutes a live session may last. If the connection drops anyway, a new
@@ -32,7 +32,7 @@ IDLE_PAUSE = .05                     # how long one read waits for the server be
 QUIET = .7                           # seconds without another message after a final that ends the recording
 UNCOVERED_QUIET = 4.0                # ... when the finals are much shorter than the preview: more text is on its way
 SILENT_TIMEOUT = 8.0                 # after activityEnd, when nothing at all was heard
-FINAL_TIMEOUT = 20.0                 # after activityEnd or the latest message, when a final is still owed
+FINAL_TIMEOUT = 8.0                  # after activityEnd or the latest message, when a final is still owed
 IDLE_EXPIRY = 45                     # seconds without audio before an abandoned recording is dropped
 
 NO_CONNECTION = 'Gemini ما قدرش يكمّل. راجع النت وجرّب تاني.'
@@ -163,7 +163,7 @@ class Transcript:
         return changed
 
     def result(self, now):
-        """The transcript once it is final, None while waiting. Raises when only a preview ever came."""
+        """The transcript once it is final, None while waiting. Falls back to the preview when no final comes."""
         if self.ended is None:
             return None
         interim = self.interim.strip()
@@ -177,6 +177,10 @@ class Transcript:
         if not self.after_end and not pending and self.owed == 0 and now - self.last >= SILENT_TIMEOUT:
             return self.text()
         if now - self.last >= FINAL_TIMEOUT:
+            preview = self.preview()
+            if preview:
+                logging.info('Gemini dictation: final transcript missing, kept the preview')
+                return preview
             raise Rejected(NO_FINAL)
         return None
 
