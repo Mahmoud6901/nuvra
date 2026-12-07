@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nuvra announcement</title>
+<link href="https://fonts.googleapis.com/css2?family=Zain:wght@300;400;700;800&display=block" rel="stylesheet">
+<style>
+@font-face { font-family: "Inter"; src: url("../../src/arabic_relay/fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "JB Mono"; src: url("../../src/arabic_relay/fonts/JetBrainsMono.ttf") format("truetype"); font-weight: 100 800; font-display: block; }
+
+:root {
+  --bg: #08090a;
+  --surface: #111214;
+  --raised: #17181b;
+  --line: #24262b;
+  --line-strong: #383b3f;
+  --ink: #f2f2ee;
+  --body: #c9ced8;
+  --muted: #8a8f98;
+  --lime: #e4f222;
+  --lime-soft: rgba(228, 242, 34, .14);
+  --pill: #0b0b0d;
+  --display: "Zain", "Inter", sans-serif;
+  --ui: "Inter", "Zain", sans-serif;
+  --mono: "JB Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+body { color: var(--ink); font-family: var(--ui); -webkit-font-smoothing: antialiased; }
+
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+.layer { position: absolute; inset: 0; }
+.scene { position: absolute; inset: 0; opacity: 0; will-change: opacity, transform; }
+.abs { position: absolute; }
+.center-x { left: 0; right: 0; text-align: center; }
+
+/* backdrop */
+.glow { position: absolute; width: 1400px; height: 1400px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(228,242,34,.16), rgba(228,242,34,.05) 45%, transparent 72%); }
+.glow.cool { background: radial-gradient(closest-side, rgba(170,190,255,.07), transparent 70%); }
+.vignette { background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.55) 100%); }
+#grain { opacity: .05; mix-blend-mode: screen; }
+.gridlines { opacity: .35;
+  background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+  background-size: 96px 96px; background-position: center center;
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 10%, transparent 70%); }
+
+/* type */
+.label { font-family: var(--mono); font-size: 22px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
+.label.lime { color: var(--lime); }
+.display { font-family: var(--display); font-weight: 300; letter-spacing: -.02em; line-height: 1; color: var(--ink); }
+.lime { color: var(--lime); }
+.mask { display: inline-block; overflow: hidden; vertical-align: top; padding: 0 .04em .12em; margin-bottom: -.12em; }
+.mask > span { display: inline-block; will-change: transform; }
+
+/* recording pill (matches the app pill proportions) */
+.pill { position: relative; display: inline-block; height: .66em; width: 2.43em; background: var(--pill); border-radius: 999px;
+  outline: 1px solid rgba(255,255,255,.18); outline-offset: -1px; box-shadow: 0 .12em .4em rgba(0,0,0,.5); }
+.pill-btn { position: absolute; top: 50%; width: .462em; height: .462em; margin-top: -.231em; display: grid; place-items: center;
+  border-radius: 50%; background: rgba(255,255,255,.14); color: #fff; }
+.pill-btn:first-child { left: .099em; }
+.pill-btn.go { right: .099em; background: #fff; color: var(--pill); }
+.pill-btn svg { width: 55%; height: 55%; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.pill-dots { position: absolute; inset: 0 .66em; display: flex; align-items: center; justify-content: center; gap: .055em; }
+.pill-dots i { display: block; width: .05em; height: .05em; border-radius: .05em; background: #fff; opacity: .92; }
+
+/* scene 1: logo */
+#s1 .icon { position: absolute; width: 260px; height: 260px; left: 830px; top: 330px; filter: drop-shadow(0 30px 80px rgba(228,242,34,.25)); }
+#s1 .word { position: absolute; left: 0; top: 368px; font-family: var(--display); font-weight: 400; font-size: 210px; letter-spacing: -.03em; line-height: 1; white-space: nowrap; }
+#s1 .tag { top: 690px; font-family: var(--display); font-size: 44px; font-weight: 300; color: var(--body); }
+
+/* scene 2: headline */
+#s2 .head { top: 300px; font-size: 176px; }
+#s2 .head .row { display: block; height: 1.08em; }
+#s2 .pill { vertical-align: -.06em; margin-right: .16em; }
+#s2 .sub { top: 760px; font-family: var(--display); font-size: 46px; font-weight: 300; color: var(--body); }
+
+/* scene 3: transform */
+#s3 .label { left: 0; right: 0; text-align: center; }
+.sentence { position: absolute; left: 0; right: 0; text-align: center; font-family: var(--display); font-size: 78px; font-weight: 400; line-height: 1.2; white-space: nowrap; }
+.sentence .w { display: inline-block; will-change: transform, opacity, filter; }
+.sentence .keep { color: var(--lime); }
+.sentence .ph { visibility: hidden; font-weight: 400; }
+#ar { top: 276px; }
+#en { top: 628px; font-weight: 300; font-size: 70px; }
+.flyer { position: absolute; left: 0; top: 0; font-family: var(--display); font-size: 78px; font-weight: 400; line-height: 1.2; color: var(--lime); white-space: nowrap; will-change: transform; }
+.flyer::after { content: ""; position: absolute; left: 0; right: 0; bottom: .06em; height: .07em; border-radius: .05em; background: var(--lime); opacity: var(--u, 0); transform-origin: left; transform: scaleX(var(--uw, 0)); }
+#s3 .divider { position: absolute; left: 50%; top: 452px; width: 2px; height: 92px; margin-left: -1px; background: linear-gradient(var(--line-strong), var(--lime)); transform-origin: top; }
+#s3 .divider::after { content: ""; position: absolute; left: 50%; bottom: -2px; width: 18px; height: 18px; margin-left: -9px; border-right: 2px solid var(--lime); border-bottom: 2px solid var(--lime); transform: rotate(45deg); }
+#s3 .note { top: 900px; font-family: var(--display); font-size: 40px; font-weight: 300; color: var(--muted); }
+#s3 .live { position: absolute; left: 50%; top: 100px; font-size: 96px; margin-left: -1.215em; }
+
+/* scene 4: shortcut + paste */
+#s4 .head { left: 150px; top: 210px; font-size: 104px; }
+.keys { position: absolute; left: 150px; top: 470px; display: flex; align-items: center; gap: 22px; }
+.key { position: relative; height: 112px; min-width: 132px; padding: 0 30px; display: grid; place-items: center; border-radius: 18px;
+  font-family: var(--ui); font-weight: 500; font-size: 38px; color: var(--ink);
+  background: linear-gradient(#202227, #16171a); border: 1px solid var(--line-strong);
+  box-shadow: 0 10px 0 #0c0d0f, 0 12px 30px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08); will-change: transform; }
+.key.wide { min-width: 300px; }
+.plus { font-family: var(--ui); font-size: 40px; color: var(--muted); }
+.status { position: absolute; left: 150px; top: 680px; width: 790px; height: 160px; }
+.status .st { position: absolute; left: 0; top: 0; font-family: var(--display); font-size: 46px; font-weight: 300; color: var(--body); line-height: 1.25; }
+.status .mini { display: inline-grid; place-items: center; height: 58px; padding: 0 18px; margin: 0 6px; border-radius: 12px; vertical-align: 4px;
+  font-family: var(--ui); font-size: 26px; font-weight: 500; background: #1d1f23; border: 1px solid var(--line-strong); color: var(--ink); }
+.win { position: absolute; left: 960px; top: 170px; width: 830px; height: 740px; border-radius: 22px; background: var(--surface);
+  border: 1px solid var(--line); box-shadow: 0 50px 120px rgba(0,0,0,.6); overflow: hidden; }
+.win .bar { height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 22px; border-bottom: 1px solid var(--line); background: #0d0e10; }
+.win .bar i { width: 14px; height: 14px; border-radius: 50%; background: #2a2c31; }
+.win .bar span { margin-left: 14px; font-family: var(--ui); font-size: 20px; color: var(--muted); }
+.msg { position: absolute; left: 40px; height: 22px; border-radius: 11px; background: #1c1e22; }
+.msg.me { left: auto; right: 40px; background: #23262b; }
+.input { position: absolute; left: 32px; right: 32px; bottom: 32px; min-height: 150px; border-radius: 18px; background: #0c0d0f; border: 1px solid var(--line-strong); padding: 26px 30px; }
+.input .ph { font-family: var(--ui); font-size: 28px; color: #5d626b; }
+.input .typed { position: absolute; left: 30px; right: 30px; top: 24px; font-family: var(--ui); font-size: 30px; line-height: 1.45; color: var(--ink); }
+.input .typed .hl { border-radius: 6px; }
+.caret { display: inline-block; width: 3px; height: 36px; background: var(--lime); vertical-align: -6px; margin-left: 2px; }
+.input .send { position: absolute; right: 22px; bottom: 20px; width: 52px; height: 52px; border-radius: 50%; background: #23262b; display: grid; place-items: center; }
+.input .send svg { width: 24px; height: 24px; fill: none; stroke: #8a8f98; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#s4 .floatpill { position: absolute; left: 50%; top: 410px; font-size: 96px; margin-left: -1.215em; }
+
+/* scene 5: hands-free */
+#s5 .badge { position: absolute; left: 50%; top: 120px; transform: translateX(-50%); padding: 12px 26px; border-radius: 999px; background: var(--lime); color: #0b0c0d;
+  font-family: var(--mono); font-weight: 700; font-size: 22px; letter-spacing: .2em; }
+#s5 .head { top: 196px; font-size: 104px; }
+.card { position: absolute; top: 380px; width: 760px; height: 470px; border-radius: 28px; background: linear-gradient(#131417, #0e0f11);
+  border: 1px solid var(--line); overflow: hidden; will-change: transform, opacity; }
+.card .ring { position: absolute; inset: -1px; border-radius: 28px; border: 2px solid var(--lime); opacity: 0; pointer-events: none; }
+#cardV { left: 160px; } #cardG { left: 1000px; }
+.card .label { position: absolute; left: 44px; top: 40px; font-size: 20px; }
+.card .ico { position: absolute; right: 40px; top: 30px; width: 48px; height: 48px; }
+.card .ico svg { width: 100%; height: 100%; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wave { position: absolute; left: 44px; right: 44px; top: 120px; height: 120px; display: flex; align-items: center; justify-content: space-between; }
+.wave i { width: 10px; height: 100%; border-radius: 5px; background: var(--ink); opacity: .85; transform-origin: center; will-change: transform; }
+.phrase { position: absolute; left: 44px; top: 270px; font-family: var(--display); font-size: 74px; font-weight: 400; white-space: nowrap; }
+.result { position: absolute; left: 44px; top: 380px; display: flex; align-items: center; gap: 16px; font-family: var(--ui); font-size: 26px; font-weight: 500; color: var(--lime); }
+.result .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 18px var(--lime); }
+.vf { position: absolute; left: 44px; top: 110px; width: 250px; height: 250px; }
+.vf .c { position: absolute; width: 46px; height: 46px; border-color: var(--lime); border-style: solid; border-width: 0; }
+.vf .c.tl { left: 0; top: 0; border-left-width: 3px; border-top-width: 3px; border-top-left-radius: 14px; }
+.vf .c.tr { right: 0; top: 0; border-right-width: 3px; border-top-width: 3px; border-top-right-radius: 14px; }
+.vf .c.bl { left: 0; bottom: 0; border-left-width: 3px; border-bottom-width: 3px; border-bottom-left-radius: 14px; }
+.vf .c.br { right: 0; bottom: 0; border-right-width: 3px; border-bottom-width: 3px; border-bottom-right-radius: 14px; }
+.vf .scan { position: absolute; left: 10px; right: 10px; height: 2px; background: linear-gradient(90deg, transparent, var(--lime), transparent); opacity: .7; }
+.vf .emo { position: absolute; inset: 0; display: grid; place-items: center; font-size: 150px; line-height: 1; font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif; will-change: transform, opacity; }
+.gest { position: absolute; left: 340px; top: 150px; right: 40px; }
+.gest .g { position: absolute; left: 0; top: 0; }
+.gest .g .gn { font-family: var(--display); font-size: 62px; font-weight: 400; white-space: nowrap; }
+.gest .g .ga { margin-top: 18px; display: flex; align-items: center; gap: 14px; font-family: var(--ui); font-size: 26px; font-weight: 500; color: var(--lime); }
+.chips { position: absolute; left: 0; right: 0; top: 905px; display: flex; justify-content: center; gap: 18px; }
+.chip { padding: 14px 26px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(255,255,255,.03); font-family: var(--ui); font-size: 24px; color: var(--body); will-change: transform, opacity; }
+.chip b { color: var(--lime); font-weight: 600; }
+
+/* scene 6: local */
+#s6 .head { top: 330px; font-size: 150px; }
+#s6 .head .row { display: block; height: 1.1em; }
+#s6 .sub { top: 700px; font-family: var(--display); font-size: 46px; font-weight: 300; color: var(--body); }
+.lock { position: absolute; left: 50%; top: 170px; width: 96px; height: 96px; margin-left: -48px; }
+.lock svg { width: 100%; height: 100%; fill: none; stroke: var(--lime); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* scene 7: end card */
+#s7 .icon { position: absolute; left: 50%; top: 170px; width: 200px; height: 200px; margin-left: -100px; filter: drop-shadow(0 26px 70px rgba(228,242,34,.28)); }
+#s7 .word { top: 380px; font-family: var(--display); font-weight: 400; font-size: 150px; letter-spacing: -.03em; line-height: 1; }
+#s7 .tag { top: 545px; font-family: var(--display); font-size: 52px; font-weight: 300; color: var(--body); }
+#s7 .cta { position: absolute; left: 50%; top: 680px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 0 44px; height: 92px; border-radius: 16px;
+  background: var(--lime); color: #0b0c0d; font-family: var(--ui); font-weight: 600; font-size: 34px; white-space: nowrap; }
+#s7 .cta svg { width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#s7 .url { top: 818px; font-family: var(--mono); font-size: 30px; color: var(--ink); letter-spacing: .02em; }
+#s7 .meta { top: 880px; font-family: var(--mono); font-size: 22px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+#fade { background: #000; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="layer" id="bg">
+    <div class="layer gridlines" id="grid"></div>
+    <div class="glow" id="g1"></div>
+    <div class="glow cool" id="g2"></div>
+  </div>
+
+  <!-- 1. Logo -->
+  <section class="scene" id="s1">
+    <img class="icon" src="../../src/arabic_relay/assets/icon.png" alt="">
+    <div class="word" id="s1word">Nuvra</div>
+    <p class="abs center-x tag" id="s1tag">Dictation for people who think in Arabic and work in English</p>
+  </section>
+
+  <!-- 2. Headline -->
+  <section class="scene" id="s2">
+    <h1 class="abs center-x display head">
+      <span class="row"><span class="mask"><span data-w>Speak</span></span> <span class="mask"><span data-w>Arabic,</span></span></span>
+      <span class="row"><span class="pill" id="s2pill"><span class="pill-btn"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></span><span class="pill-dots"></span><span class="pill-btn go"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4L18 8"/></svg></span></span><span class="mask"><span data-w>paste</span></span> <span class="mask"><span data-w class="lime">English.</span></span></span>
+    </h1>
+    <p class="abs center-x sub" id="s2sub">One shortcut. Talk in Arabic, English, or both. Clear English lands where you were typing.</p>
+  </section>
+
+  <!-- 3. Transform -->
+  <section class="scene" id="s3">
+    <p class="abs label" style="top:212px" id="s3l1">You say</p>
+    <div class="pill live" id="s3pill"><span class="pill-btn"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></span><span class="pill-dots"></span><span class="pill-btn go"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4L18 8"/></svg></span></div>
+    <p class="sentence" id="ar" dir="rtl" lang="ar"><span class="w">راجع</span> <span class="w">صفحة</span> <span class="w">الـ <bdi class="ph" data-k="login" dir="ltr">login</bdi></span> <span class="w">وحسّن</span> <span class="w">الـ <bdi class="ph" data-k="err" dir="ltr">error messages</bdi></span></p>
+    <div class="divider" id="s3div"></div>
+    <p class="abs label lime" style="top:580px" id="s3l2">Nuvra pastes</p>
+    <p class="sentence" id="en"><span class="w">Review</span> <span class="w">the</span> <span class="ph" data-k="login">login</span> <span class="w">page</span> <span class="w">and</span> <span class="w">improve</span> <span class="w">the</span> <span class="ph" data-k="err">error messages</span><span class="w">.</span></p>
+    <div class="flyer" id="f-login"><span>login</span></div>
+    <div class="flyer" id="f-err"><span>error messages</span></div>
+    <p class="abs center-x note" id="s3note">The Arabic is translated. Your English words stay exactly as you said them.</p>
+  </section>
+
+  <!-- 4. Shortcut and paste -->
+  <section class="scene" id="s4">
+    <h2 class="abs display head" id="s4head"><span class="mask"><span data-w>One shortcut.</span></span><br><span class="mask"><span data-w class="lime">Any app.</span></span></h2>
+    <div class="keys">
+      <div class="key" id="k1">Ctrl</div><span class="plus">+</span>
+      <div class="key" id="k2">Alt</div><span class="plus">+</span>
+      <div class="key wide" id="k3">Space</div>
+    </div>
+    <div class="status">
+      <p class="st" id="st1">Speak naturally, in Arabic, English, or both.</p>
+      <p class="st" id="st2">Press <span class="mini">Enter</span> and Nuvra pastes clear English.</p>
+      <p class="st" id="st3">Sending is still your call.<br><span class="lime">Nuvra never presses Enter for you.</span></p>
+    </div>
+    <div class="win" id="win">
+      <div class="bar"><i></i><i></i><i></i><span>Your AI assistant</span></div>
+      <div class="msg" style="top:100px;width:420px"></div>
+      <div class="msg" style="top:136px;width:560px"></div>
+      <div class="msg" style="top:172px;width:300px"></div>
+      <div class="msg me" style="top:240px;width:380px"></div>
+      <div class="msg me" style="top:276px;width:250px"></div>
+      <div class="msg" style="top:344px;width:500px"></div>
+      <div class="msg" style="top:380px;width:360px"></div>
+      <div class="input">
+        <div class="ph" id="inph">Message…<span class="caret" id="caret1"></span></div>
+        <div class="typed" id="typed"><span class="hl" id="hl">Review the login page and improve the error messages.</span><span class="caret" id="caret2"></span></div>
+        <div class="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div>
+      </div>
+      <div class="pill floatpill" id="s4pill"><span class="pill-btn"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></span><span class="pill-dots"></span><span class="pill-btn go" id="s4go"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4L18 8"/></svg></span></div>
+    </div>
+  </section>
+
+  <!-- 5. Hands-free (new in 0.8) -->
+  <section class="scene" id="s5">
+    <div class="badge" id="s5badge">NEW IN 0.8</div>
+    <h2 class="abs center-x display head"><span class="mask"><span data-w>Hands-free.</span></span> <span class="mask"><span data-w>Say it,</span></span> <span class="mask"><span data-w class="lime">or show it.</span></span></h2>
+    <div class="card" id="cardV">
+      <div class="ring" id="ringV"></div>
+      <p class="label">Voice command</p>
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+      <div class="wave" id="wave"></div>
+      <div class="phrase" id="ph1">“Hey Nuvra”</div>
+      <div class="phrase" id="ph2">“Send Nuvra”</div>
+      <div class="result" id="r1"><span class="dot"></span>Recording starts</div>
+      <div class="result" id="r2"><span class="dot"></span>Finished and pasted</div>
+    </div>
+    <div class="card" id="cardG">
+      <div class="ring" id="ringG"></div>
+      <p class="label">Hand gesture</p>
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h2M17 4h2a2 2 0 0 1 2 2v2M21 16v2a2 2 0 0 1-2 2h-2M7 20H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg></div>
+      <div class="vf"><i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i><div class="scan" id="scan"></div>
+        <div class="emo" id="e1">✌️</div><div class="emo" id="e2">✊</div></div>
+      <div class="gest">
+        <div class="g" id="g1t"><div class="gn">Peace sign</div><div class="ga"><span class="result" style="position:static"><span class="dot"></span>Recording starts</span></div></div>
+        <div class="g" id="g2t"><div class="gn">Closed fist</div><div class="ga"><span class="result" style="position:static"><span class="dot"></span>Finished and pasted</span></div></div>
+      </div>
+    </div>
+    <div class="chips">
+      <div class="chip"><b>Local</b> on your CPU, no GPU needed</div>
+      <div class="chip">Arabic <b>&amp;</b> English phrases</div>
+      <div class="chip">Mic and camera released when <b>off</b></div>
+    </div>
+  </section>
+
+  <!-- 6. Local -->
+  <section class="scene" id="s6">
+    <div class="lock" id="lock"><svg viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.2"/></svg></div>
+    <h2 class="abs center-x display head">
+      <span class="row"><span class="mask"><span data-w>Your voice stays</span></span></span>
+      <span class="row"><span class="mask"><span data-w class="lime">on your machine.</span></span></span>
+    </h2>
+    <p class="abs center-x sub" id="s6sub">With local Whisper, speech becomes text on your own computer.</p>
+  </section>
+
+  <!-- 7. End card -->
+  <section class="scene" id="s7">
+    <img class="icon" id="s7icon" src="../../src/arabic_relay/assets/icon.png" alt="">
+    <div class="abs center-x word" id="s7word">Nuvra</div>
+    <p class="abs center-x tag" id="s7tag">Speak Arabic, paste English.</p>
+    <div class="cta" id="s7cta"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download free</div>
+    <p class="abs center-x url" id="s7url">mahmoud6901.github.io/nuvra</p>
+    <p class="abs center-x meta" id="s7meta">v0.8.1 · Windows 10/11 · macOS preview · Open source</p>
+  </section>
+
+  <div class="layer vignette"></div>
+  <canvas class="layer" id="grain" width="960" height="540" style="width:1920px;height:1080px"></canvas>
+  <div class="layer" id="fade"></div>
+</div>
+
+<script>
+// ---------- timeline ----------
+const DURATION = 36;
+const T = {
+  s1: [0.0, 3.6],
+  s2: [3.6, 8.0],
+  s3: [8.0, 15.2],
+  s4: [15.2, 22.0],
+  s5: [22.0, 29.4],
+  s6: [29.4, 32.4],
+  s7: [32.4, 36.0],
+};
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const expoOut = k => (k >= 1 ? 1 : 1 - Math.pow(2, -10 * k));
+const cubicInOut = k => (k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+const backOut = k => { const c1 = 1.5, c3 = c1 + 1; return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); };
+const quadIn = k => k * k;
+const E = (t, a, b, f = expoOut) => f(prog(t, a, b));
+
+function setS(el, o) {
+  if (!el) return;
+  const s = el.style;
+  if ('o' in o) s.opacity = o.o;
+  const tf = [];
+  if (o.x || o.y) tf.push(`translate(${(o.x || 0).toFixed(2)}px, ${(o.y || 0).toFixed(2)}px)`);
+  if (o.s !== undefined && o.s !== 1) tf.push(`scale(${o.s.toFixed(4)})`);
+  if (o.r) tf.push(`rotate(${o.r.toFixed(2)}deg)`);
+  if (o.tf) tf.push(o.tf);
+  s.transform = tf.join(' ');
+  if ('b' in o) s.filter = o.b > 0.05 ? `blur(${o.b.toFixed(2)}px)` : '';
+}
+
+// scene envelope: fade in over `fi`, out over `fo`
+function envelope(t, [a, b], fi = .5, fo = .45) {
+  if (t < a || t > b) return 0;
+  return Math.min(E(t, a, a + fi), 1 - E(t, b - fo, b, quadIn));
+}
+
+// voice dots in a pill
+function initPill(pill, n = 9) {
+  const dots = $('.pill-dots', pill);
+  for (let i = 0; i < n; i++) dots.appendChild(document.createElement('i'));
+}
+function drivePill(pill, t, energy) {
+  $$('.pill-dots i', pill).forEach((d, i) => {
+    const w = Math.abs(Math.sin(t * (5.2 + (i % 3) * 1.7) + i * 1.3)) * 0.6 + Math.abs(Math.sin(t * 2.3 + i * .7)) * 0.4;
+    const h = 1 + energy * w * 5.5;
+    d.style.transform = `scaleY(${h.toFixed(3)})`;
+  });
+}
+
+// mask-reveal words
+function reveal(words, t, start, step, dur = .8, out = null) {
+  words.forEach((w, i) => {
+    const k = E(t, start + i * step, start + i * step + dur);
+    let y = (1 - k) * 110;
+    if (out) y -= E(t, out[0] + i * step * .5, out[1] + i * step * .5, quadIn) * 110;
+    w.style.transform = `translateY(${y.toFixed(2)}%)`;
+  });
+}
+
+// ---------- setup ----------
+const flyers = {};
+function measure() {
+  const stage = $('#stage').getBoundingClientRect();
+  const s3 = $('#s3'); const prev = s3.style.cssText; s3.style.opacity = 1; s3.style.transform = 'none';
+  ['login', 'err'].forEach(k => {
+    const a = $(`#ar [data-k="${k}"]`).getBoundingClientRect();
+    const b = $(`#en [data-k="${k}"]`).getBoundingClientRect();
+    const el = $(`#f-${k}`);
+    el.style.left = '0px'; el.style.top = '0px';
+    const f = el.getBoundingClientRect(), sp = el.firstElementChild.getBoundingClientRect();
+    const dx = sp.left - f.left, dy = sp.top - f.top, sc = 70 / 78;
+    flyers[k] = { el, sc, ax: a.left - stage.left - dx, ay: a.top - stage.top - dy, bx: b.left - stage.left - dx * sc, by: b.top - stage.top - dy * sc };
+  });
+  s3.style.cssText = prev;
+}
+
+function grain() {
+  const c = $('#grain'), x = c.getContext('2d');
+  const img = x.createImageData(c.width, c.height);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < img.data.length; i += 4) { const v = rnd() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  x.putImageData(img, 0, 0);
+}
+
+function init() {
+  $$('.pill').forEach(p => initPill(p));
+  const wave = $('#wave');
+  for (let i = 0; i < 40; i++) wave.appendChild(document.createElement('i'));
+  grain();
+  measure();
+}
+
+// ---------- render ----------
+function render(t) {
+  // background drift
+  setS($('#g1'), { x: 260 + Math.sin(t * .23) * 220 + (t > T.s5[0] ? 0 : 0), y: -360 + Math.cos(t * .19) * 120 });
+  setS($('#g2'), { x: 900 + Math.cos(t * .17) * 260, y: 200 + Math.sin(t * .21) * 160 });
+  $('#grid').style.backgroundPosition = `${(t * 6).toFixed(1)}px ${(t * 4).toFixed(1)}px`;
+  const gl = 0.85 + 0.15 * Math.sin(t * 1.1);
+  $('#g1').style.opacity = gl;
+
+  // ---- S1 logo
+  {
+    const [a, b] = T.s1, el = $('#s1');
+    el.style.opacity = envelope(t, T.s1, .01, .5);
+    const ki = E(t, a + .1, a + 1.3);
+    const icon = $('#s1 .icon');
+    const slide = E(t, a + 1.0, a + 1.75, cubicInOut);
+    const out = E(t, b - .5, b, quadIn);
+    setS(icon, { o: clamp(ki * 1.4), s: lerp(.55, 1, backOut(prog(t, a + .1, a + 1.2))) * (1 + out * .08), r: lerp(-14, 0, ki), x: -330 * slide, b: (1 - ki) * 18 });
+    const word = $('#s1word');
+    const wk = E(t, a + 1.5, a + 2.35);
+    word.style.left = '880px';
+    word.style.clipPath = `inset(-20% ${((1 - wk) * 100).toFixed(2)}% -20% 0)`;
+    setS(word, { o: 1, x: lerp(-60, -70, wk) + (1 - wk) * -40, s: 1 + out * .08 });
+    setS($('#s1tag'), { o: E(t, a + 2.1, a + 2.8), y: (1 - E(t, a + 2.1, a + 2.9)) * 24 });
+  }
+
+  // ---- S2 headline
+  {
+    const [a, b] = T.s2, el = $('#s2');
+    el.style.opacity = envelope(t, T.s2, .2, .45);
+    const ws = $$('#s2 [data-w]');
+    reveal(ws.slice(0, 2), t, a + .1, .14, .9);
+    reveal(ws.slice(2), t, a + .85, .14, .9);
+    const pill = $('#s2pill');
+    const pk = prog(t, a + .6, a + 1.25);
+    setS(pill, { o: clamp(pk * 2), s: backOut(pk) });
+    drivePill(pill, t, E(t, a + 1.1, a + 1.6) * (1 - E(t, b - .7, b - .3)));
+    setS($('#s2sub'), { o: E(t, a + 1.6, a + 2.4), y: (1 - E(t, a + 1.6, a + 2.5)) * 26 });
+    setS($('#s2 .head'), { y: -E(t, b - .45, b, quadIn) * 40 });
+  }
+
+  // ---- S3 transform
+  {
+    const [a, b] = T.s3, el = $('#s3');
+    el.style.opacity = envelope(t, T.s3, .35, .45);
+    setS($('#s3l1'), { o: E(t, a + .2, a + .8) });
+    const pill = $('#s3pill');
+    const speakA = a + .5, speakB = a + 2.4;
+    setS(pill, { o: E(t, a + .2, a + .6) * (1 - E(t, speakB + .2, speakB + .6)), s: lerp(.7, 1, backOut(prog(t, a + .2, a + .7))) });
+    drivePill(pill, t, prog(t, speakA, speakA + .2) * (1 - prog(t, speakB, speakB + .2)));
+    // arabic words, spoken one by one (RTL visual order handled by the browser)
+    const ar = $$('#ar .w');
+    const conv = a + 2.9; // conversion moment
+    ar.forEach((w, i) => {
+      const s = speakA + i * .36;
+      const k = E(t, s, s + .55);
+      const ko = E(t, conv + i * .05, conv + .5 + i * .05, quadIn);
+      setS(w, { o: k * (1 - ko * .78), y: (1 - k) * 30 + ko * 0, b: (1 - k) * 10 + ko * 2 });
+    });
+    // divider
+    const dk = E(t, conv - .1, conv + .5);
+    $('#s3div').style.transform = `scaleY(${dk.toFixed(3)})`;
+    $('#s3div').style.opacity = dk;
+    setS($('#s3l2'), { o: E(t, conv + .1, conv + .6) });
+    // flyers: appear with their arabic word, then travel to english slot
+    const appear = { login: speakA + 2 * .36, err: speakA + 4 * .36 };
+    ['login', 'err'].forEach((k, j) => {
+      const f = flyers[k]; if (!f) return;
+      const ak = E(t, appear[k], appear[k] + .55);
+      const mv = cubicInOut(prog(t, conv + .15 + j * .12, conv + 1.15 + j * .12));
+      const sc = lerp(1, f.sc, mv);
+      const x = lerp(f.ax, f.bx, mv), y = lerp(f.ay, f.by, mv) + (1 - ak) * 30 - Math.sin(mv * Math.PI) * 60;
+      f.el.style.transformOrigin = '0 0';
+      setS(f.el, { o: ak, x, y, s: sc, b: (1 - ak) * 10 });
+      const u = E(t, conv + 1.3 + j * .1, conv + 1.8 + j * .1);
+      f.el.style.setProperty('--u', u * .9);
+      f.el.style.setProperty('--uw', u);
+    });
+    // english words reveal around kept words
+    const en = $$('#en .w');
+    en.forEach((w, i) => {
+      const s = conv + .85 + i * .07;
+      const k = E(t, s, s + .6);
+      setS(w, { o: k, y: (1 - k) * 22, b: (1 - k) * 8 });
+    });
+    setS($('#s3note'), { o: E(t, conv + 1.9, conv + 2.6), y: (1 - E(t, conv + 1.9, conv + 2.7)) * 20 });
+  }
+
+  // ---- S4 shortcut + paste
+  {
+    const [a, b] = T.s4, el = $('#s4');
+    el.style.opacity = envelope(t, T.s4, .35, .45);
+    reveal($$('#s4 [data-w]'), t, a + .1, .18, .9);
+    const press = [a + 1.0, a + 1.15, a + 1.3];
+    ['#k1', '#k2', '#k3'].forEach((id, i) => {
+      const kIn = E(t, a + .3 + i * .08, a + 1 + i * .08);
+      const down = E(t, press[i], press[i] + .08) * (1 - E(t, a + 1.75, a + 1.95));
+      const k = $(id);
+      setS(k, { o: kIn, y: (1 - kIn) * 40 + down * 9 });
+      const lit = down;
+      k.style.background = lit > .01 ? `linear-gradient(rgba(228,242,34,${lit}), rgba(200,214,20,${lit})), linear-gradient(#202227,#16171a)` : '';
+      k.style.color = lit > .5 ? '#0b0c0d' : '';
+      k.style.boxShadow = `0 ${(10 - down * 9).toFixed(1)}px 0 #0c0d0f, 0 12px 30px rgba(0,0,0,.6)${lit > .01 ? `, 0 0 ${(40 * lit).toFixed(0)}px rgba(228,242,34,${(.35 * lit).toFixed(2)})` : ''}`;
+    });
+    // window
+    const wk = E(t, a + .3, a + 1.2);
+    setS($('#win'), { o: wk, x: (1 - wk) * 80 });
+    // pill appears after shortcut
+    const pillOn = a + 1.45, enter = a + 3.6;
+    const pill = $('#s4pill');
+    const pk = prog(t, pillOn, pillOn + .5);
+    const pout = E(t, enter + .15, enter + .5, quadIn);
+    setS(pill, { o: clamp(pk * 2) * (1 - pout), s: backOut(pk) * (1 - pout * .4), y: (1 - pk) * 30 + pout * 40 });
+    drivePill(pill, t, prog(t, pillOn + .4, pillOn + .6) * (1 - prog(t, enter - .1, enter)));
+    const go = $('#s4go');
+    const gp = E(t, enter - .1, enter) * (1 - E(t, enter + .1, enter + .3));
+    go.style.background = gp > .01 ? `rgb(${lerp(255, 228, gp)}, ${lerp(255, 242, gp)}, ${lerp(255, 34, gp)})` : '';
+    go.style.transform = `scale(${1 + gp * .2})`;
+    // paste
+    const pasted = t >= enter + .35;
+    $('#inph').style.display = pasted ? 'none' : '';
+    $('#typed').style.display = pasted ? '' : 'none';
+    const hl = 1 - E(t, enter + .5, enter + 1.6, cubicInOut);
+    $('#hl').style.background = `rgba(228,242,34,${(.32 * hl).toFixed(3)})`;
+    const blink = (Math.floor(t * 2.2) % 2 === 0) ? 1 : 0;
+    $('#caret1').style.opacity = blink; $('#caret2').style.opacity = blink;
+    // status lines
+    const st = [[a + 1.4, enter - .1], [enter - .1, enter + 1.0], [enter + 1.0, b + 1]];
+    ['#st1', '#st2', '#st3'].forEach((id, i) => {
+      const [s, e] = st[i];
+      const k = E(t, s, s + .5) * (1 - E(t, e - .25, e, quadIn));
+      setS($(id), { o: k, y: (1 - E(t, s, s + .6)) * 20 });
+    });
+  }
+
+  // ---- S5 hands-free
+  {
+    const [a, b] = T.s5, el = $('#s5');
+    el.style.opacity = envelope(t, T.s5, .35, .45);
+    const bk = prog(t, a + .05, a + .5);
+    $('#s5badge').style.opacity = clamp(bk * 2);
+    $('#s5badge').style.transform = `translateX(-50%) scale(${backOut(bk).toFixed(3)})`;
+    reveal($$('#s5 [data-w]'), t, a + .25, .16, .9);
+    const vOn = [a + 1.4, a + 3.4], gOn = [a + 3.5, a + 5.4];
+    const allLit = Math.max(1 - E(t, vOn[0] - .3, vOn[0]), E(t, gOn[1] + .1, gOn[1] + .6));
+    [['#cardV', 0, vOn, '#ringV'], ['#cardG', 1, gOn, '#ringG']].forEach(([id, i, on, ring]) => {
+      const k = E(t, a + .7 + i * .12, a + 1.5 + i * .12);
+      const act = E(t, on[0] - .2, on[0] + .2) * (1 - E(t, on[1], on[1] + .3));
+      setS($(id), { o: k * (0.5 + 0.5 * Math.max(act, allLit)), y: (1 - k) * 60 - act * 8 });
+      $(ring).style.opacity = act;
+    });
+    // voice card
+    const say1 = a + 1.55, say2 = a + 2.5;
+    const speaking = Math.max(prog(t, say1, say1 + .1) * (1 - prog(t, say1 + .55, say1 + .65)), prog(t, say2, say2 + .1) * (1 - prog(t, say2 + .6, say2 + .7)));
+    $$('#wave i').forEach((w, i) => {
+      const env = Math.sin((i / 39) * Math.PI);
+      const n = Math.abs(Math.sin(t * 11 + i * .9)) * .55 + Math.abs(Math.sin(t * 7.3 + i * 2.1)) * .45;
+      const h = .05 + speaking * env * n * .95 + (1 - speaking) * .03 * Math.abs(Math.sin(t * 2 + i));
+      w.style.transform = `scaleY(${h.toFixed(3)})`;
+      w.style.background = speaking > .2 ? 'var(--lime)' : 'var(--ink)';
+    });
+    const p1 = E(t, say1 + .1, say1 + .5) * (1 - E(t, say2 - .2, say2));
+    const p2 = E(t, say2 + .1, say2 + .5);
+    setS($('#ph1'), { o: p1, y: (1 - E(t, say1 + .1, say1 + .6)) * 20 });
+    setS($('#ph2'), { o: p2, y: (1 - E(t, say2 + .1, say2 + .6)) * 20 });
+    setS($('#r1'), { o: E(t, say1 + .55, say1 + .9) * (1 - E(t, say2 - .2, say2)) });
+    setS($('#r2'), { o: E(t, say2 + .7, say2 + 1.0) });
+    // gesture card
+    const g1 = a + 3.6, g2 = a + 4.65;
+    const scanY = ((t - a) * 160) % 230 + 10;
+    $('#scan').style.top = scanY.toFixed(1) + 'px';
+    const e1 = prog(t, g1, g1 + .45), e1o = E(t, g2 - .15, g2 + .1);
+    const e2 = prog(t, g2, g2 + .45);
+    setS($('#e1'), { o: clamp(e1 * 2) * (1 - e1o), s: (t < g1 ? .6 : backOut(e1)) * (1 - e1o * .3), r: lerp(-20, 0, expoOut(e1)) });
+    setS($('#e2'), { o: clamp(e2 * 2), s: t < g2 ? .6 : backOut(e2), r: lerp(20, 0, expoOut(e2)) });
+    setS($('#g1t'), { o: E(t, g1 + .2, g1 + .6) * (1 - e1o), y: (1 - E(t, g1 + .2, g1 + .7)) * 18 });
+    setS($('#g2t'), { o: E(t, g2 + .2, g2 + .6), y: (1 - E(t, g2 + .2, g2 + .7)) * 18 });
+    // chips
+    $$('#s5 .chip').forEach((c, i) => {
+      const k = E(t, a + 5.4 + i * .14, a + 6.1 + i * .14);
+      setS(c, { o: k, y: (1 - k) * 24 });
+    });
+  }
+
+  // ---- S6 local
+  {
+    const [a, b] = T.s6, el = $('#s6');
+    el.style.opacity = envelope(t, T.s6, .35, .45);
+    const lk = prog(t, a + .05, a + .6);
+    setS($('#lock'), { o: clamp(lk * 2), s: backOut(lk) });
+    reveal($$('#s6 [data-w]'), t, a + .15, .2, 1);
+    setS($('#s6sub'), { o: E(t, a + .9, a + 1.6), y: (1 - E(t, a + .9, a + 1.7)) * 22 });
+    setS($('#s6 .head'), { s: 1 + prog(t, a, b) * .03 });
+  }
+
+  // ---- S7 end card
+  {
+    const [a, b] = T.s7, el = $('#s7');
+    el.style.opacity = envelope(t, T.s7, .35, .01);
+    const ik = prog(t, a + .05, a + .9);
+    setS($('#s7icon'), { o: clamp(ik * 2), s: lerp(.6, 1, backOut(ik)), r: lerp(-12, 0, expoOut(ik)), y: Math.sin((t - a) * 1.6) * 4 });
+    const wk = E(t, a + .35, a + 1.1);
+    setS($('#s7word'), { o: wk, y: (1 - wk) * 30, b: (1 - wk) * 10 });
+    setS($('#s7tag'), { o: E(t, a + .6, a + 1.3), y: (1 - E(t, a + .6, a + 1.4)) * 20 });
+    const ck = prog(t, a + .95, a + 1.5);
+    $('#s7cta').style.opacity = clamp(ck * 2);
+    $('#s7cta').style.transform = `translateX(-50%) scale(${lerp(.85, 1, backOut(ck)).toFixed(3)})`;
+    setS($('#s7url'), { o: E(t, a + 1.25, a + 1.8) });
+    setS($('#s7meta'), { o: E(t, a + 1.45, a + 2.0) });
+  }
+
+  $('#fade').style.opacity = E(t, DURATION - .5, DURATION, quadIn);
+}
+
+window.__ready = (async () => {
+  await document.fonts.ready;
+  await Promise.all([
+    document.fonts.load('300 80px Zain', 'Speak راجع'), document.fonts.load('400 80px Zain', 'Nuvra راجع'),
+    document.fonts.load('500 30px Inter'), document.fonts.load('400 22px "JB Mono"'),
+    ...$$('img').map(i => i.decode().catch(() => {})),
+  ]);
+  init();
+  render(0);
+  return true;
+})();
+window.seek = t => render(t);
+window.DURATION = DURATION;
+
+// live preview: ?play
+if (location.search.includes('play')) window.__ready.then(() => { const t0 = performance.now(); const loop = () => { render(((performance.now() - t0) / 1000) % DURATION); requestAnimationFrame(loop); }; loop(); });
+</script>
+</body>
+</html>
