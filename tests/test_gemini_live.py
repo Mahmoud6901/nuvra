@@ -218,7 +218,7 @@ class GeminiLiveTests(unittest.TestCase):
                 connect.assert_called_once()
 
     def test_authentication_uses_header_only(self):
-        with patch('websockets.sync.client.connect') as connect:
+        with patch.object(live, '_PREFER_IPV4_UNTIL', 0.0), patch('websockets.sync.client.connect') as connect:
             live.open_socket('synthetic-key')
         (url,), options = connect.call_args
         self.assertEqual(url.split('/')[2], 'generativelanguage.googleapis.com')
@@ -228,6 +228,26 @@ class GeminiLiveTests(unittest.TestCase):
         from websockets.uri import parse_uri
         with self.assertRaises(live.Rejected):
             options['create_connection'](None, SimpleNamespace(uri=parse_uri('wss://example.invalid')))
+
+    def test_ipv4_fallback_recovers_after_connection_reset_and_remembers(self):
+        fake_ws = object()
+        old_until = live._PREFER_IPV4_UNTIL
+        live._PREFER_IPV4_UNTIL = 0.0
+        try:
+            with patch('websockets.sync.client.connect') as fake_ctx, \
+                    patch.object(live, '_ipv4_address', return_value=('203.0.113.10', 443)):
+                fake_ctx.return_value.__enter__.return_value = fake_ws
+                fake_ctx.side_effect = [ConnectionResetError('reset on ipv6'), fake_ctx.return_value, fake_ctx.return_value]
+                self.assertIs(live.open_socket('synthetic-key'), fake_ws)
+                self.assertEqual(fake_ctx.call_count, 2)
+                self.assertNotIn('address', fake_ctx.call_args_list[0].kwargs)
+                self.assertEqual(fake_ctx.call_args_list[1].kwargs['address'], ('203.0.113.10', 443))
+                # Next open reuses IPv4 directly during the cooldown window.
+                self.assertIs(live.open_socket('synthetic-key'), fake_ws)
+                self.assertEqual(fake_ctx.call_count, 3)
+                self.assertEqual(fake_ctx.call_args_list[2].kwargs['address'], ('203.0.113.10', 443))
+        finally:
+            live._PREFER_IPV4_UNTIL = old_until
 
     def test_final_survives_a_normal_websocket_close_before_the_quiet_timer(self):
         from websockets.sync.server import serve

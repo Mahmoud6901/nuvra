@@ -66,6 +66,33 @@ def leave_keyboard_alone(window):
         logging.exception('The recording pill could not leave the keyboard alone')
 
 
+def keep_on_top(window):
+    """Re-assert topmost z-order without stealing focus; pywebview's resize() passes HWND_TOP (0) without SWP_NOZORDER."""
+    if sys.platform != 'win32' or window is None:
+        return
+    native = getattr(window, 'native', None)
+    if native is None:
+        return
+    try:
+        import System
+    except ImportError:
+        return
+    try:
+        def apply():
+            user32 = ctypes.windll.user32
+            user32.SetWindowPos.argtypes = [
+                wintypes.HWND, wintypes.HWND,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+            ]
+            user32.SetWindowPos.restype = wintypes.BOOL
+            hwnd = ctypes.c_void_p(native.Handle.ToInt64())
+            # HWND_TOPMOST (-1) with SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW.
+            user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+        native.Invoke(System.Action(apply))
+    except Exception:
+        logging.exception('The recording pill could not be kept on top')
+
+
 def take_keyboard(window):
     """Wispr Flow and Granola put their text in the pill, so with them alone the pill needs the keyboard."""
     if sys.platform == 'darwin':
@@ -245,8 +272,10 @@ class QuickCapture:
             on_top=True, focus=False, transparent=True, shadow=False, background_color='#000000')
         see_through(self.window)    # the form exists by now, and shows only once its page starts loading
         leave_keyboard_alone(self.window)
-        self.window.events.closing += self.closing
-        self.window.events.closed += self.closed
+        window = self.window
+        window.events.shown += lambda: keep_on_top(window)
+        window.events.closing += self.closing
+        window.events.closed += self.closed
 
     def open(self, source='trigger'):
         """Open the recording pill only when it is currently closed."""
@@ -279,6 +308,7 @@ class QuickCapture:
                 logging.info('QuickCapture toggle (source=%s)', source)
                 self.window.restore()
                 self.window.show()
+                keep_on_top(self.window)
                 self.window.evaluate_js('void window.relayQuickToggle()')
         except Exception:
             logging.exception('Quick capture could not open')
@@ -318,6 +348,7 @@ class QuickCapture:
         width = min(width, screen_width - 40)
         self.window.resize(width, height)
         self.window.move(x + (screen_width - width) // 2, y + screen_height - height - 70)
+        keep_on_top(self.window)
 
     def set_stage(self, stage):
         with self.lock:

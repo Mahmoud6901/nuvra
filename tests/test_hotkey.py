@@ -155,6 +155,28 @@ class Shortcut(unittest.TestCase):
         self.assertIsNone(capture.window)
         self.assertFalse(capture.ready)
 
+    def test_popup_reasserts_topmost_after_resize_without_stealing_focus(self):
+        import sys, types
+        capture = desktop.QuickCapture()
+        window = MagicMock()
+        window.native.Handle.ToInt64.return_value = 0x1234
+        window.native.Invoke.side_effect = lambda fn: fn()
+        fake_system = types.SimpleNamespace(Action=lambda fn: fn)
+        with patch.object(sys, 'platform', 'win32'), \
+                patch.dict(sys.modules, {'System': fake_system}), \
+                patch.object(desktop.ctypes, 'windll') as dll:
+            capture.window = window
+            capture.screen_bounds = (0, 0, 1200, 900)
+            capture.place()
+        window.resize.assert_called_once_with(420, 60)
+        window.move.assert_called_once_with(390, 770)
+        dll.user32.SetWindowPos.assert_called_once()
+        hwnd, insert_after, x, y, cx, cy, flags = dll.user32.SetWindowPos.call_args.args
+        self.assertEqual(hwnd.value, 0x1234)
+        self.assertEqual(insert_after.value & 0xFFFFFFFF, 0xFFFFFFFF)  # HWND_TOPMOST (-1)
+        self.assertEqual((x, y, cx, cy), (0, 0, 0, 0))
+        self.assertEqual(flags, 0x0001 | 0x0002 | 0x0010 | 0x0040)     # NOSIZE|NOMOVE|NOACTIVATE|SHOWWINDOW
+
     def test_close_refusal_keeps_draft_and_shutdown_stops_shortcut(self):
         capture = desktop.QuickCapture()
         capture.window = MagicMock()

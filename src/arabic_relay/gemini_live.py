@@ -14,6 +14,7 @@ import base64
 import json
 import logging
 import re
+import socket
 import threading
 import time
 
@@ -27,6 +28,8 @@ MESSAGE = 1600 * 2                   # bytes per message to Gemini: 100 ms
 OPEN_TIMEOUT = 10
 SETUP_TIMEOUT = 10
 RECONNECTS = 2
+IPV4_FALLBACK_SECONDS = 600          # prefer IPv4 for 10 min after a dual-stack/IPv6 connect failure
+_PREFER_IPV4_UNTIL = 0.0
 BACKLOG_PAUSE = .01                  # between messages while audio waits, so a replay is not one burst
 IDLE_PAUSE = .05                     # how long one read waits for the server before new audio is looked for
 QUIET = .7                           # seconds without another message after a final that ends the recording
@@ -87,8 +90,18 @@ def translate_failure(error):
     return Rejected(message) if message else Interrupted(f'closed {code}' if code else type(error).__name__)
 
 
+def _ipv4_address(host, port):
+    """Resolve one IPv4 (host, port) tuple for fallback when IPv6 resets or fails, or None if unavailable."""
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return None
+    return (infos[0][4][0], port) if infos else None
+
+
 def open_socket(key):
     """The seam tests replace: an object with send(text), recv(timeout) and close()."""
+    global _PREFER_IPV4_UNTIL
     from websockets.sync.client import ClientConnection, connect
     from websockets.uri import parse_uri
 
@@ -100,10 +113,29 @@ def open_socket(key):
             raise Rejected(NO_CONNECTION)
         return ClientConnection(sock, protocol, **options)
 
-    # Entered here and closed by session(): newer websockets expect a context manager.
-    return connect(URL, additional_headers={'x-goog-api-key': key}, user_agent_header='Nuvra', compression=None,
-                   open_timeout=OPEN_TIMEOUT, close_timeout=1, max_size=1 << 20, logger=SOCKET_LOG,
-                   create_connection=connection).__enter__()
+    def dial(**extra):
+        # Entered here and closed by session(): newer websockets expect a context manager.
+        return connect(URL, additional_headers={'x-goog-api-key': key}, user_agent_header='Nuvra', compression=None,
+                       open_timeout=OPEN_TIMEOUT, close_timeout=1, max_size=1 << 20, logger=SOCKET_LOG,
+                       create_connection=connection, **extra).__enter__()
+
+    if time.monotonic() < _PREFER_IPV4_UNTIL:
+        ipv4 = _ipv4_address(endpoint.host, endpoint.port)
+        if ipv4 is not None:
+            try:
+                return dial(address=ipv4)
+            except OSError:
+                _PREFER_IPV4_UNTIL = 0.0
+    try:
+        return dial()
+    except OSError:
+        ipv4 = _ipv4_address(endpoint.host, endpoint.port)
+        if ipv4 is None:
+            raise
+        logging.info('Gemini dictation: connection reset/failed, retrying over IPv4')
+        ws = dial(address=ipv4)
+        _PREFER_IPV4_UNTIL = time.monotonic() + IPV4_FALLBACK_SECONDS
+        return ws
 
 
 def setup_message(keywords=()):
