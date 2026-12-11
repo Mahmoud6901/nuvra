@@ -138,6 +138,7 @@ class TranslationBoundary(unittest.TestCase):
         self.assertEqual(command[command.index('-m') + 1], 'gpt-6.1-sol')
         self.assertEqual(command[-1], '-')
         self.assertIn('--ignore-user-config', command)
+        self.assertNotIn('features.apply_patch=false', command)
         self.assertNotIn('-m', translate.build_command('codex.exe', {'tool': 'codex', 'model': '', 'effort': 'low'}, 'x'))
 
     def test_claude_flags(self):

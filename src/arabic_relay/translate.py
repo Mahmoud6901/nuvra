@@ -110,7 +110,7 @@ def build_command(executable, choice, instructions):
              # Text preparation does not need connector handshakes or remote plugin synchronization.
              '-c', 'features.apps=false', '-c', 'features.plugins=false', '-c', 'features.remote_plugin=false',
              '-c', 'features.shell_tool=false', '-c', 'features.code_mode=false',
-             '-c', 'features.apply_patch=false', '-c', 'web_search="disabled"',
+             '-c', 'web_search="disabled"',
              '-c', f'model_reasoning_effort="{effort}"'] + (['-m', model] if model else []) + ['-'])
 
 
