@@ -165,12 +165,15 @@ class Shortcut(unittest.TestCase):
         with patch.object(sys, 'platform', 'win32'), \
                 patch.dict(sys.modules, {'System': fake_system}), \
                 patch.object(desktop.ctypes, 'windll') as dll:
+            dll.user32.SetWindowPos.argtypes = None
             capture.window = window
             capture.screen_bounds = (0, 0, 1200, 900)
             capture.place()
         window.resize.assert_called_once_with(420, 60)
         window.move.assert_called_once_with(390, 770)
         dll.user32.SetWindowPos.assert_called_once()
+        # Do not mutate shared SetWindowPos.argtypes (pywebview's winforms.move passes None for cx/cy).
+        self.assertIsNone(dll.user32.SetWindowPos.argtypes)
         hwnd, insert_after, x, y, cx, cy, flags = dll.user32.SetWindowPos.call_args.args
         self.assertEqual(hwnd.value, 0x1234)
         self.assertEqual(insert_after.value & 0xFFFFFFFF, 0xFFFFFFFF)  # HWND_TOPMOST (-1)

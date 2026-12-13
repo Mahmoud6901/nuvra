@@ -70,33 +70,39 @@ def available():
     return False
 
 
+# PortAudio's Pa_Initialize/Pa_Terminate and stream lifecycle are not thread-safe in C.
+# Calling PyAudio() concurrently from two threads (e.g. voice-trigger + /api/status) segfaults.
+PORTAUDIO_LOCK = threading.RLock()
+
+
 def _list_windows_microphones():
     """Enumerate Windows WASAPI input microphones without opening any audio stream."""
     import pyaudiowpatch as pa
-    audio = pa.PyAudio()
-    try:
+    with PORTAUDIO_LOCK:
+        audio = pa.PyAudio()
         try:
-            wasapi = audio.get_host_api_info_by_type(pa.paWASAPI)
-        except Exception:
-            wasapi = None
-        default_idx = wasapi.get('defaultInputDevice', -1) if wasapi else -1
-        host_idx = wasapi.get('index', -1) if wasapi else -1
-        seen = set()
-        mics = []
-        for idx in range(audio.get_device_count()):
-            info = audio.get_device_info_by_index(idx)
-            if host_idx >= 0 and info.get('hostApi') != host_idx:
-                continue
-            if info.get('maxInputChannels', 0) <= 0 or info.get('isLoopbackDevice'):
-                continue
-            name = str(info.get('name') or '').strip()
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            mics.append({'name': name, 'default': idx == default_idx})
-        return mics
-    finally:
-        audio.terminate()
+            try:
+                wasapi = audio.get_host_api_info_by_type(pa.paWASAPI)
+            except Exception:
+                wasapi = None
+            default_idx = wasapi.get('defaultInputDevice', -1) if wasapi else -1
+            host_idx = wasapi.get('index', -1) if wasapi else -1
+            seen = set()
+            mics = []
+            for idx in range(audio.get_device_count()):
+                info = audio.get_device_info_by_index(idx)
+                if host_idx >= 0 and info.get('hostApi') != host_idx:
+                    continue
+                if info.get('maxInputChannels', 0) <= 0 or info.get('isLoopbackDevice'):
+                    continue
+                name = str(info.get('name') or '').strip()
+                if not name or name in seen:
+                    continue
+                seen.add(name)
+                mics.append({'name': name, 'default': idx == default_idx})
+            return mics
+        finally:
+            audio.terminate()
 
 
 def _list_macos_microphones():
@@ -619,76 +625,79 @@ class WindowsMicStream:
     def open(self):
         import numpy as np
         import pyaudiowpatch as pa
-        audio = pa.PyAudio()
-        try:
-            info = self._pick_device(pa, audio)
-            self._channels = max(1, min(2, int(info.get('maxInputChannels', 1))))
-            self._rate = max(8000, int(round(float(info.get('defaultSampleRate', 48000)))))
-            self._resampler = _StreamingResampler(self._rate, SAMPLE_RATE)
-            self._pending = np.empty(0, dtype=np.float32)
-            chunk = max(256, int(round(self._rate * FRAME_SAMPLES / SAMPLE_RATE)))
+        with PORTAUDIO_LOCK:
+            audio = pa.PyAudio()
+            try:
+                info = self._pick_device(pa, audio)
+                self._channels = max(1, min(2, int(info.get('maxInputChannels', 1))))
+                self._rate = max(8000, int(round(float(info.get('defaultSampleRate', 48000)))))
+                self._resampler = _StreamingResampler(self._rate, SAMPLE_RATE)
+                self._pending = np.empty(0, dtype=np.float32)
+                chunk = max(256, int(round(self._rate * FRAME_SAMPLES / SAMPLE_RATE)))
 
-            def callback(in_data, _frame_count, _time_info, _status):
-                try:
-                    raw = np.frombuffer(in_data, dtype=np.float32)
-                    mono = self._resampler.process(_downmix_to_mono(raw, self._channels))
-                    buf = np.concatenate([self._pending, mono]) if self._pending.size else mono
-                    pos = 0
-                    total = buf.size
-                    while pos + FRAME_SAMPLES <= total:
-                        if self.on_frame is not None:
-                            self.on_frame(buf[pos:pos + FRAME_SAMPLES])
-                        pos += FRAME_SAMPLES
-                    self._pending = buf[pos:].copy() if pos < total else np.empty(0, dtype=np.float32)
-                except Exception:
-                    logging.debug('Voice mic callback failed', exc_info=True)
-                return (None, pa.paContinue)
+                def callback(in_data, _frame_count, _time_info, _status):
+                    try:
+                        raw = np.frombuffer(in_data, dtype=np.float32)
+                        mono = self._resampler.process(_downmix_to_mono(raw, self._channels))
+                        buf = np.concatenate([self._pending, mono]) if self._pending.size else mono
+                        pos = 0
+                        total = buf.size
+                        while pos + FRAME_SAMPLES <= total:
+                            if self.on_frame is not None:
+                                self.on_frame(buf[pos:pos + FRAME_SAMPLES])
+                            pos += FRAME_SAMPLES
+                        self._pending = buf[pos:].copy() if pos < total else np.empty(0, dtype=np.float32)
+                    except Exception:
+                        logging.debug('Voice mic callback failed', exc_info=True)
+                    return (None, pa.paContinue)
 
-            stream = audio.open(
-                format=pa.paFloat32,
-                channels=self._channels,
-                rate=self._rate,
-                input=True,
-                input_device_index=int(info['index']),
-                frames_per_buffer=chunk,
-                stream_callback=callback,
-            )
-            stream.start_stream()
-            self._pa = audio
-            self._stream = stream
-        except VoiceTriggerError:
-            audio.terminate()
-            raise
-        except Exception as error:
-            audio.terminate()
-            raise VoiceTriggerError('ما قدرتش أفتح الميكروفون للأوامر الصوتية.') from error
+                stream = audio.open(
+                    format=pa.paFloat32,
+                    channels=self._channels,
+                    rate=self._rate,
+                    input=True,
+                    input_device_index=int(info['index']),
+                    frames_per_buffer=chunk,
+                    stream_callback=callback,
+                )
+                stream.start_stream()
+                self._pa = audio
+                self._stream = stream
+            except VoiceTriggerError:
+                audio.terminate()
+                raise
+            except Exception as error:
+                audio.terminate()
+                raise VoiceTriggerError('ما قدرتش أفتح الميكروفون للأوامر الصوتية.') from error
 
     def is_active(self):
-        stream = self._stream
-        if stream is None:
-            return False
-        try:
-            return bool(stream.is_active())
-        except Exception:
-            return False
+        with PORTAUDIO_LOCK:
+            stream = self._stream
+            if stream is None:
+                return False
+            try:
+                return bool(stream.is_active())
+            except Exception:
+                return False
 
     def close(self):
-        stream, audio = self._stream, self._pa
-        self._stream = self._pa = None
-        if stream is not None:
-            try:
-                stream.stop_stream()
-            except Exception:
-                pass
-            try:
-                stream.close()
-            except Exception:
-                pass
-        if audio is not None:
-            try:
-                audio.terminate()
-            except Exception:
-                pass
+        with PORTAUDIO_LOCK:
+            stream, audio = self._stream, self._pa
+            self._stream = self._pa = None
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                except Exception:
+                    pass
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+            if audio is not None:
+                try:
+                    audio.terminate()
+                except Exception:
+                    pass
 
 
 class MacOSMicStream:

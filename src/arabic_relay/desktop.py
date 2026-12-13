@@ -79,15 +79,11 @@ def keep_on_top(window):
         return
     try:
         def apply():
-            user32 = ctypes.windll.user32
-            user32.SetWindowPos.argtypes = [
-                wintypes.HWND, wintypes.HWND,
-                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
-            ]
-            user32.SetWindowPos.restype = wintypes.BOOL
+            # Pass explicit c_void_p arguments without mutating user32.SetWindowPos.argtypes:
+            # pywebview's winforms.move() calls the shared ctypes.windll.user32.SetWindowPos with None for cx/cy.
             hwnd = ctypes.c_void_p(native.Handle.ToInt64())
             # HWND_TOPMOST (-1) with SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW.
-            user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+            ctypes.windll.user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
         native.Invoke(System.Action(apply))
     except Exception:
         logging.exception('The recording pill could not be kept on top')

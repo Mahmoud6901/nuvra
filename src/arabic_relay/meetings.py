@@ -23,7 +23,7 @@ import threading
 import time
 import wave
 
-from . import speech_learning
+from . import speech_learning, voice_trigger
 
 VERSION = 1
 RATE = 16000
@@ -302,8 +302,9 @@ class Session:
             lock = self.lock()
             recover_sessions(self.parent)
             api = audio()
-            host = api.PyAudio()
-            self.open(api, host)
+            with voice_trigger.PORTAUDIO_LOCK:
+                host = api.PyAudio()
+                self.open(api, host)
             self.begin()
             self.record()
         except ValueError as error:
@@ -325,13 +326,14 @@ class Session:
                 lock.close()
             self.ready.set()
             self.done.set()
-            for track in self.tracks:
-                if track.stream is not None:
+            with voice_trigger.PORTAUDIO_LOCK:
+                for track in self.tracks:
+                    if track.stream is not None:
+                        with contextlib.suppress(Exception):
+                            track.stream.close()
+                if host is not None:
                     with contextlib.suppress(Exception):
-                        track.stream.close()
-            if host is not None:
-                with contextlib.suppress(Exception):
-                    host.terminate()
+                        host.terminate()
 
     def lock(self):
         self.parent.mkdir(exist_ok=True)
@@ -384,7 +386,8 @@ class Session:
         self.save()
         for track in self.tracks:
             try:
-                track.stream.start_stream()
+                with voice_trigger.PORTAUDIO_LOCK:
+                    track.stream.start_stream()
             except OSError:
                 logging.exception('Meetings: %s did not start', track.source)
                 self.lose(track, NO_DEVICE[track.source])
@@ -423,8 +426,9 @@ class Session:
 
     def alive(self, track, now):
         try:
-            if not track.stream.is_active():
-                return False
+            with voice_trigger.PORTAUDIO_LOCK:
+                if not track.stream.is_active():
+                    return False
         except OSError:
             return False
         # Buffers still waiting to be written are not silence.

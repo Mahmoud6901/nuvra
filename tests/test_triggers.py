@@ -702,6 +702,86 @@ class QuickCaptureAndRoutes(unittest.TestCase):
         with patch.object(sys, 'platform', 'win32'), patch.dict(sys.modules, {'mediapipe': synthetic_mp, 'cv2': synthetic_cv2}):
             self.assertTrue(gesture_trigger.available())
 
+    def test_windows_portaudio_calls_are_serialized_across_threads(self):
+        """Concurrent mic enumeration and stream open/close never overlap Pa_Initialize/Pa_Terminate."""
+        import sys
+        import time
+        import types
+
+        overlap = []
+        in_critical = {'active': False}
+        guard = threading.Lock()
+        entered = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        class FakeStream:
+            def start_stream(self):
+                pass
+            def is_active(self):
+                return True
+            def stop_stream(self):
+                pass
+            def close(self):
+                pass
+
+        class FakePyAudio:
+            def __init__(self):
+                with guard:
+                    if in_critical['active']:
+                        overlap.append('concurrent-init')
+                    in_critical['active'] = True
+                if not entered.is_set():
+                    entered.set()
+                    release.wait(timeout=2.0)
+
+            def get_host_api_info_by_type(self, _t):
+                return {'index': 2, 'defaultInputDevice': 0}
+
+            def get_device_count(self):
+                return 1
+
+            def get_device_info_by_index(self, _idx):
+                return {'index': 0, 'hostApi': 2, 'maxInputChannels': 1, 'isLoopbackDevice': False, 'name': 'Test Mic', 'defaultSampleRate': 48000.0}
+
+            def open(self, **_kwargs):
+                return FakeStream()
+
+            def terminate(self):
+                with guard:
+                    in_critical['active'] = False
+
+        fake_pa = types.ModuleType('pyaudiowpatch')
+        fake_pa.PyAudio = FakePyAudio
+        fake_pa.paWASAPI = 13
+        fake_pa.paFloat32 = 1
+        fake_pa.paContinue = 0
+
+        def open_stream(s):
+            try:
+                s.open()
+            except Exception as exc:
+                errors.append(exc)
+
+        with patch.dict(sys.modules, {'pyaudiowpatch': fake_pa}):
+            t1 = threading.Thread(target=voice_trigger._list_windows_microphones)
+            stream = voice_trigger.WindowsMicStream('Test Mic', lambda _f: None)
+            t2 = threading.Thread(target=open_stream, args=(stream,))
+            try:
+                t1.start()
+                self.assertTrue(entered.wait(timeout=2.0))
+                t2.start()
+                time.sleep(0.05)
+                # t2 must still be blocked on PORTAUDIO_LOCK until t1 terminates.
+                self.assertTrue(t2.is_alive())
+            finally:
+                release.set()
+                t1.join(timeout=2.0)
+                t2.join(timeout=2.0)
+                stream.close()
+        self.assertEqual(errors, [])
+        self.assertEqual(overlap, [])
+
 
 if __name__ == '__main__':
     unittest.main()
